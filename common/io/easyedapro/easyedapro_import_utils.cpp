@@ -166,14 +166,10 @@ EASYEDAPRO::ProjectToSelectorDialog( const nlohmann::json& aProject, bool aPcbOn
     const nlohmann::json empty = nlohmann::json::object();
 
     std::map<wxString, EASYEDAPRO::PRJ_SCHEMATIC> prjSchematics = aProject.value( "schematics", empty );
-    std::map<wxString, EASYEDAPRO::PRJ_BOARD>     prjBoards;
 
-    // Boards are keyed by name. Converting a key to wxString implicitly uses the C library's locale,
-    // which makes a name it can't encode (a Chinese one, in the C locale) "", so convert them as UTF-8.
-    const nlohmann::json boards = aProject.value( "boards", empty );
-
-    for( auto it = boards.begin(); it != boards.end(); ++it )
-        prjBoards.emplace( wxString::FromUTF8( it.key() ), it.value().get<EASYEDAPRO::PRJ_BOARD>() );
+    // Boards are keyed by name
+    std::map<wxString, EASYEDAPRO::PRJ_BOARD> prjBoards =
+            ToWxStringMap<EASYEDAPRO::PRJ_BOARD>( aProject.value( "boards", empty ) );
 
     std::map<wxString, wxString>       prjPcbNames;
     std::map<wxString, nlohmann::json> prjPcbs = aProject.value( "pcbs", empty );
@@ -425,11 +421,11 @@ EASYEDAPRO::ParseJsonLinesWithSeparation( wxInputStream& aInput, const wxString&
 
 
 std::map<wxString, wxString>
-EASYEDAPRO::AnyMapToStringMap( const std::map<wxString, nlohmann::json>& aInput )
+EASYEDAPRO::AnyMapToStringMap( const nlohmann::json& aInput )
 {
     std::map<wxString, wxString> stringMap;
 
-    for( auto& [key, value] : aInput )
+    for( auto& [key, value] : ToWxStringMap<nlohmann::json>( aInput ) )
     {
         if( value.is_string() )
             stringMap[key] = value.get<wxString>();
