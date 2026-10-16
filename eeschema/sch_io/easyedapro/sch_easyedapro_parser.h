@@ -102,6 +102,11 @@ public:
 protected:
     SCHEMATIC* m_schematic;
 
+    /// Short symbols and drawing frames placed so far, on every page, for their references
+    /// (#SHORT1, #FRAME1, ...)
+    int m_shortCount = 0;
+    int m_frameCount = 0;
+
     template <typename T>
     void ApplyFontStyle( const std::map<wxString, nlohmann::json>& fontStyles, T& text,
                          const wxString& styleStr );
