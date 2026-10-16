@@ -181,6 +181,14 @@ private:
      * which a local label cannot do.
      */
     void ApplyNetIdentifierScope( ALTIUM_NET_SCOPE aScope );
+
+    /**
+     * Make ports global labels where the net identifier scope joins them across sheets (Flat and
+     * Global, and Automatic with ports but no sheet entries).
+     *
+     * @return whether the design has more than one sheet.
+     */
+    bool ApplyPortScope( ALTIUM_NET_SCOPE aScope );
     void AddTextBox( const ASCH_TEXT_FRAME* aElem );
     void AddLibTextBox( const ASCH_TEXT_FRAME* aElem, std::vector<LIB_SYMBOL*>& aSymbol = nullsym,
                         std::vector<int>& aFontSize = nullint );

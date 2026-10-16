@@ -146,4 +146,14 @@ void ApplyAltiumProjectParametersToProject( PROJECT* aProject,
  */
 KIID AltiumUniqueIdToKiid( const wxString& aUniqueId );
 
+
+/**
+ * The schematic documents an Altium .PrjPcb file lists: the [DocumentN] sections whose
+ * DocumentPath is a .SchDoc, in N's order, as absolute paths (relative ones are taken from the
+ * project file's folder).
+ *
+ * @param aPrjPcbPath Full path to the .PrjPcb file.
+ */
+std::vector<wxString> ParseAltiumProjectSchematics( const wxString& aPrjPcbPath );
+
 #endif // ALTIUM_PROJECT_VARIANTS_H

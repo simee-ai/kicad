@@ -281,3 +281,48 @@ std::vector<ALTIUM_PROJECT_VARIANT> ParseAltiumProjectVariants( const wxString& 
 
     return variants;
 }
+
+
+std::vector<wxString> ParseAltiumProjectSchematics( const wxString& aPrjPcbPath )
+{
+    wxFileConfig config( wxEmptyString, wxEmptyString, wxEmptyString, absoluteProjectPath( aPrjPcbPath ),
+                         wxCONFIG_USE_NO_ESCAPE_CHARACTERS );
+
+    std::map<long, wxString> byNumber;
+    wxString                 groupname;
+    long                     groupid;
+
+    for( bool more = config.GetFirstGroup( groupname, groupid ); more;
+         more = config.GetNextGroup( groupname, groupid ) )
+    {
+        if( !groupname.StartsWith( wxS( "Document" ) ) )
+            continue;
+
+        long number;
+
+        if( !groupname.Mid( 8 ).ToLong( &number ) )
+            continue;
+
+        wxString path = config.Read( groupname + wxS( "/DocumentPath" ), wxEmptyString );
+
+        if( path.empty() )
+            continue;
+
+        wxFileName fname( path, wxPATH_WIN );
+
+        if( fname.GetExt().CmpNoCase( wxS( "SchDoc" ) ) )
+            continue;
+
+        if( !fname.IsAbsolute() )
+            fname.MakeAbsolute( wxFileName( absoluteProjectPath( aPrjPcbPath ) ).GetPath() );
+
+        byNumber[number] = fname.GetFullPath();
+    }
+
+    std::vector<wxString> schematics;
+
+    for( const auto& [number, path] : byNumber )
+        schematics.push_back( path );
+
+    return schematics;
+}
