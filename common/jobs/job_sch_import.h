@@ -71,6 +71,11 @@ public:
     /// Directory of the source project and the symbol libraries it names, registered before the import.
     wxString              m_sourceProjectDir;
     std::vector<wxString> m_localLibraries;
+
+    /// The project to import from a source holding several (`board '<name>'`, ...); the first if empty
+    wxString             m_project;
+    /// Only list the projects of a source holding several, importing nothing
+    bool                 m_listProjects = false;
 };
 
 #endif

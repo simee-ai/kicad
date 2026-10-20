@@ -56,6 +56,9 @@ public:
 
     std::vector<IMPORT_PROJECT_DESC> EnumerateProjectEntries( const wxString& aFileName ) const override;
 
+    /// The boards and lone PCBs of the project file, the choices LoadBoard() has
+    std::vector<IMPORT_PROJECT_DESC> GetProjects( const wxString& aFileName ) const override;
+
     long long GetLibraryTimestamp( const wxString& aLibraryPath ) const override;
 
     void FootprintEnumerate( wxArrayString& aFootprintNames, const wxString& aLibraryPath,

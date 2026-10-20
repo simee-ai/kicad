@@ -4211,6 +4211,7 @@ int PCBNEW_JOBS_HANDLER::JobImport( JOB* aJob )
     } boardProjectGuard{ board };
 
     wxString               formatName = PCB_IO_MGR::ShowType( fileType );
+    CLI_PROJECT_CHOICE     projectChoice( job->m_project, m_reporter );
     std::vector<wxString>  warnings;
 
     // Real source-to-KiCad layer decisions, captured by our mapping callback so the report can
@@ -4315,9 +4316,18 @@ int PCBNEW_JOBS_HANDLER::JobImport( JOB* aJob )
                                               job->m_inputFile, formatName ),
                             RPT_SEVERITY_INFO );
 
-        // A source holding several projects (EasyEDA Pro) is imported without asking which
-        if( PROJECT_CHOOSER_PLUGIN* chooser = dynamic_cast<PROJECT_CHOOSER_PLUGIN*>( pi.get() ) )
-            chooser->RegisterCallback( ChooseFirstProject( m_reporter ) );
+        PROJECT_CHOOSER_PLUGIN* chooser = dynamic_cast<PROJECT_CHOOSER_PLUGIN*>( pi.get() );
+
+        if( job->m_listProjects )
+        {
+            ReportProjects( m_reporter, chooser ? chooser->GetProjects( job->m_inputFile )
+                                                : std::vector<IMPORT_PROJECT_DESC>() );
+            return CLI::EXIT_CODES::SUCCESS;
+        }
+
+        // A source holding several projects (EasyEDA Pro) imports the one named, else the first
+        if( chooser )
+            chooser->RegisterCallback( projectChoice.Handler() );
 
         // LoadBoard reports load failures and user cancellations by throwing.
         try
@@ -4351,6 +4361,11 @@ int PCBNEW_JOBS_HANDLER::JobImport( JOB* aJob )
         }
         catch( const IO_CANCELLED& ioce )
         {
+            // --project named no project of the source, which the importer takes as a cancel;
+            // the reporter was told which projects there are
+            if( projectChoice.Failed() )
+                return CLI::EXIT_CODES::ERR_ARGS;
+
             // We should not be here, as the plugin should not have used an interactive dialog
             // in the CLI context.
             // But technically the file is not invalid
@@ -4360,9 +4375,19 @@ int PCBNEW_JOBS_HANDLER::JobImport( JOB* aJob )
         }
         catch( const IO_ERROR& ioe )
         {
+            // An importer finding no PCB to load once --project named none
+            if( projectChoice.Failed() )
+                return CLI::EXIT_CODES::ERR_ARGS;
+
             m_reporter->Report( wxString::Format( _( "Failed to load board: %s\n" ), ioe.What() ), RPT_SEVERITY_ERROR );
             return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
         }
+
+        if( projectChoice.Failed() )
+            return CLI::EXIT_CODES::ERR_ARGS;
+
+        projectChoice.ReportUnasked();
+
         board->SetProject( projectPtr, job->m_isPartOfMultiBoardProject );
 
 
