@@ -237,10 +237,18 @@ REPORTER& CLI_REPORTER::Report( const wxString& aMsg, SEVERITY aSeverity )
         return *this;
     }
 #else
-    // Tracing can orient the stream for byte output before the first report.
-    if( std::fwide( target, 0 ) < 0 )
+    // As UTF-8, not converted with the C library's locale: in the C locale (kicad-cli in a
+    // container) a character it can't encode, such as a Chinese project name, came out as "?".
+    // And as the message, not as a format: a "%" in a name or path was read as a conversion.
+    // Only a stream already oriented for wide output takes no bytes.
+    if( std::fwide( target, 0 ) <= 0 )
     {
-        wxMessageOutputStderr( target ).Output( aMsg );
+        fputs( aMsg.utf8_str(), target );
+
+        if( !aMsg.EndsWith( wxS( "\n" ) ) )
+            fputs( "\n", target );
+
+        fflush( target );
         return *this;
     }
 #endif
