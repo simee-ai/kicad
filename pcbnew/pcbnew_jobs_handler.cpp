@@ -87,6 +87,8 @@
 #include <downgrade/board_downgrade.h>
 #include <downgrade_scan.h>
 #include <downgrade_copy.h>
+#include <jobs/job_pcb_tune.h>
+#include <pcb_tune_job.h>
 #include <eda_units.h>
 #include <footprint_library_adapter.h>
 #include <lset.h>
@@ -224,6 +226,11 @@ PCBNEW_JOBS_HANDLER::PCBNEW_JOBS_HANDLER( KIWAY* aKiway ) :
                   return true;
               } );
     Register( "downgrade", std::bind( &PCBNEW_JOBS_HANDLER::JobDowngrade, this, std::placeholders::_1 ),
+              []( JOB* job, wxWindow* aParent ) -> bool
+              {
+                  return true;
+              } );
+    Register( "pcb_tune", std::bind( &PCBNEW_JOBS_HANDLER::JobTune, this, std::placeholders::_1 ),
               []( JOB* job, wxWindow* aParent ) -> bool
               {
                   return true;
@@ -3972,6 +3979,22 @@ int PCBNEW_JOBS_HANDLER::JobFpDowngrade( JOB* aJob )
     m_reporter->Report( _( "Downgraded footprint library\n" ), RPT_SEVERITY_INFO );
 
     return CLI::EXIT_CODES::SUCCESS;
+}
+
+
+int PCBNEW_JOBS_HANDLER::JobTune( JOB* aJob )
+{
+    JOB_PCB_TUNE* job = dynamic_cast<JOB_PCB_TUNE*>( aJob );
+
+    if( job == nullptr )
+        return CLI::EXIT_CODES::ERR_UNKNOWN;
+
+    BOARD* brd = getBoard( job->m_filename );
+
+    if( !brd )
+        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+
+    return RunPcbTune( *job, brd, getToolManager( brd ), *m_reporter, m_progressReporter );
 }
 
 

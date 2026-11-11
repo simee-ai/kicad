@@ -79,6 +79,7 @@ public:
     int JobExportHyperlynx( JOB* aJob );
     int JobUpgrade( JOB* aJob );
     int JobDowngrade( JOB* aJob );
+    int JobTune( JOB* aJob );
     int JobImport( JOB* aJob );
     int JobDiff( JOB* aJob );
     int JobFpDiff( JOB* aJob );

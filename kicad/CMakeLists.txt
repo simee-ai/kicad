@@ -92,6 +92,7 @@ set( KICAD_CLI_SRCS
     cli/command_pcb_upgrade.cpp
     cli/command_pcb_downgrade.cpp
     cli/command_project_downgrade.cpp
+    cli/command_pcb_tune.cpp
     cli/command_pcb_import.cpp
     cli/command_sch_import.cpp
     cli/command_import.cpp
