@@ -1,10 +1,12 @@
 """The source downloads a vcpkg portfile makes, read without running it: just enough CMake (set, list,
-string and the vcpkg fetch helpers) to resolve their URLs, file names, SHA512s and patches.
+string, reading and including the port's own files, calling the portfile's own functions and macros,
+and the vcpkg fetch helpers) to resolve their URLs, file names, SHA512s and patches.
 
 Control flow is ignored, so a download behind an if() is listed whatever the condition: the sources
 of a port are then a superset of what the build used, never less. Every download is checked against
 the SHA512 in the portfile, so a URL resolved wrongly fails rather than shipping the wrong source."""
 
+import json
 import re
 from dataclasses import dataclass
 
@@ -67,8 +69,9 @@ def commands(text: str) -> list[tuple[str, list[tuple[str, bool]]]]:
 
 
 class _Scope:
-    def __init__(self, version: str):
+    def __init__(self, version: str, parent: "_Scope | None" = None):
         self.vars = {"VERSION": version}
+        self.parent = parent  # the caller's, in a function
 
     def expand(self, text: str) -> str:
         while m := _VAR.search(text):
@@ -138,48 +141,160 @@ def _from_forge(name: str, values: list[str]) -> Download:
 FORGES = ("vcpkg_from_github", "vcpkg_from_gitlab", "vcpkg_from_sourceforge")
 
 
-def downloads(portfile: str, version: str) -> list[Download]:
-    """The source downloads of a portfile, for the port version given, in the order it makes them."""
-    scope, found, nested = _Scope(version), [], 0
-    for name, args in commands(portfile):
-        lower = name.lower()
-        if lower in ("function", "macro"):
-            nested += 1
-        elif lower in ("endfunction", "endmacro"):
-            nested -= 1
-        if nested or lower in ("endfunction", "endmacro"):
-            continue
+PORT_DIR = "\1port"  # CMAKE_CURRENT_LIST_DIR: the port folder, whose files are given
+_MAX_DEPTH = 32  # nested include()s and calls of the portfile's own functions and macros
+
+
+class _Run:
+    """Runs the commands of a portfile that set variables or name its downloads, inlining the
+    portfile's own functions and macros where it calls them and the port files it include()s."""
+
+    def __init__(self, version: str, files: dict[str, bytes]):
+        self.files, self.found, self.defined = files, [], {}
+        self.scope = _Scope(version)
+        self.scope.vars["CMAKE_CURRENT_LIST_DIR"] = PORT_DIR
+
+    def file(self, path: str) -> str | None:
+        """A file of the port folder, by the path the portfile names it with (None: not one)."""
+        if not path.startswith(PORT_DIR + "/"):
+            return None
+        data = self.files.get(path.removeprefix(PORT_DIR + "/"))
+        return data.decode(errors="replace") if data is not None else None
+
+    def block(self, calls: list, depth: int = 0) -> None:
+        if depth > _MAX_DEPTH:
+            raise RuntimeError("the portfile nests include()s or calls too deeply to follow without running it")
+        i = 0
+        while i < len(calls):
+            name, args = calls[i]
+            lower = name.lower()
+            if lower in ("function", "macro"):
+                end, nested = i + 1, 1
+                while end < len(calls) and nested:
+                    n = calls[end][0].lower()
+                    nested += n in ("function", "macro")
+                    nested -= n in ("endfunction", "endmacro")
+                    end += 1
+                values = self.scope.values(args)
+                if values:
+                    self.defined[values[0].lower()] = (lower == "macro", values[1:], calls[i + 1:end - 1])
+                i = end
+                continue
+            self.call(name, args, depth)
+            i += 1
+
+    def call(self, name: str, args: list, depth: int) -> None:
+        scope, lower = self.scope, name.lower()
         values = scope.values(args)
-        if lower == "set" and values:
+        if lower in self.defined:
+            self.inline(*self.defined[lower], values, depth)
+        elif lower == "include" and values and (text := self.file(values[0])) is not None:
+            self.block(commands(text), depth + 1)
+        elif lower == "set" and values:
             kept = values[1:values.index("CACHE")] if "CACHE" in values else [v for v in values[1:] if v != "PARENT_SCOPE"]
+            target = scope.parent if "PARENT_SCOPE" in values[1:] and scope.parent else scope
             if kept:
-                scope.vars[values[0]] = ";".join(kept)
+                target.vars[values[0]] = ";".join(kept)
             else:
-                scope.vars.pop(values[0], None)
-        elif lower == "list" and len(values) >= 2 and values[0] in ("APPEND", "PREPEND"):
-            old = [v for v in scope.vars.get(values[1], "").split(";") if v]
-            new = values[2:] + old if values[0] == "PREPEND" else old + values[2:]
-            scope.vars[values[1]] = ";".join(new)
+                target.vars.pop(values[0], None)
+        elif lower == "unset" and values:
+            scope.vars.pop(values[0], None)
+        elif lower == "list" and len(values) >= 2:
+            _list(scope, values)
         elif lower == "string" and values:
             _string(scope, values)
+        elif lower == "file" and len(values) >= 3 and values[0] in ("READ", "STRINGS"):
+            self.read(values)
         elif lower in FORGES:
-            found.append(_from_forge(lower, values))
+            self.found.append(_from_forge(lower, values))
         elif lower == "vcpkg_download_distfile":
             a = _keywords(values[1:], _FETCH_ONE, {"URLS", "HEADERS"})
             _require(name, a, "URLS", "FILENAME", "SHA512")
-            found.append(Download(tuple(a["URLS"]), a["FILENAME"], a["SHA512"].lower(), (), main=False))
-            scope.vars[values[0]] = f"{UNKNOWN}download:{len(found) - 1}{UNKNOWN}"
+            self.found.append(Download(tuple(a["URLS"]), a["FILENAME"], a["SHA512"].lower(), (), main=False))
+            scope.vars[values[0]] = f"{UNKNOWN}download:{len(self.found) - 1}{UNKNOWN}"
         elif lower in ("vcpkg_extract_source_archive", "vcpkg_extract_source_archive_ex"):
             a = _keywords(values, {"OUT_SOURCE_PATH", "ARCHIVE", "SOURCE_BASE", "BASE_DIRECTORY",
                                    "WORKING_DIRECTORY", "REF"}, {"PATCHES"})
             if m := re.fullmatch(f"{UNKNOWN}download:(\\d+){UNKNOWN}", a.get("ARCHIVE", "")):
                 i = int(m.group(1))
                 out = a.get("OUT_SOURCE_PATH") or (values[0] if values[0] != "ARCHIVE" else "")
-                d = found[i]
-                found[i] = Download(d.urls, d.filename, d.sha512, tuple(a.get("PATCHES", [])), out == "SOURCE_PATH")
+                d = self.found[i]
+                self.found[i] = Download(d.urls, d.filename, d.sha512, tuple(a.get("PATCHES", [])), out == "SOURCE_PATH")
         elif lower.startswith("vcpkg_from_"):
             raise RuntimeError(f"{name}: this kind of source download isn't supported yet")
-    return found
+
+    def read(self, values: list[str]) -> None:
+        """file(READ <file> <var>) or file(STRINGS <file> <var> [REGEX <regex>]) of a port file. Any
+        other file is left unread, so a download that uses what it holds fails as unresolved."""
+        text = self.file(values[1])
+        if text is None:
+            return
+        if values[0] == "READ":
+            self.scope.vars[values[2]] = text
+            return
+        lines = text.splitlines()
+        if "REGEX" in values[3:-1]:
+            pattern = values[values.index("REGEX", 3) + 1]
+            lines = [line for line in lines if re.search(pattern, line)]
+        self.scope.vars[values[2]] = ";".join(line.replace(";", "\\;") for line in lines)
+
+    def inline(self, macro: bool, params: list[str], body: list, values: list[str], depth: int) -> None:
+        """A call of the portfile's own function (in a scope of its own, which only PARENT_SCOPE leaves)
+        or macro (in the caller's scope, its arguments variables only while it runs)."""
+        bound = {"ARGC": str(len(values)), "ARGV": ";".join(values), "ARGN": ";".join(values[len(params):]),
+                 **{f"ARGV{i}": v for i, v in enumerate(values)}, **dict(zip(params, values))}
+        caller = self.scope
+        if macro:
+            saved = {k: caller.vars.get(k) for k in bound}
+            caller.vars.update(bound)
+        else:
+            self.scope = _Scope("", parent=caller)
+            self.scope.vars = {**caller.vars, **bound}
+        try:
+            self.block(body, depth + 1)
+        finally:
+            if macro:
+                for k, v in saved.items():
+                    if v is None:
+                        caller.vars.pop(k, None)
+                    else:
+                        caller.vars[k] = v
+            self.scope = caller
+
+
+def downloads(portfile: str, version: str, files: dict[str, bytes] | None = None) -> list[Download]:
+    """The source downloads of a portfile, for the port version given, in the order it makes them.
+    files: the port folder's files by their path in it, which the portfile may include() or read."""
+    run = _Run(version, files or {})
+    run.block(commands(portfile))
+    return run.found
+
+
+def _list(scope: _Scope, values: list[str]) -> None:
+    mode, var = values[0], values[1]
+    old = [v for v in scope.vars.get(var, "").split(";") if v]
+    if mode in ("APPEND", "PREPEND"):
+        scope.vars[var] = ";".join(values[2:] + old if mode == "PREPEND" else old + values[2:])
+    elif mode == "GET" and len(values) >= 4:
+        try:
+            scope.vars[values[-1]] = ";".join(old[int(i)] for i in values[2:-1])
+        except (ValueError, IndexError):
+            scope.vars.pop(values[-1], None)
+    elif mode == "LENGTH" and len(values) == 3:
+        scope.vars[values[2]] = str(len(old))
+
+
+def _json(text: str, path: list[str]) -> str | None:
+    """string(JSON <out> GET <json> <member|index>...): None where there's no such element."""
+    try:
+        value = json.loads(text)
+        for key in path:
+            value = value[int(key)] if isinstance(value, list) else value[key]
+    except (ValueError, KeyError, IndexError, TypeError):
+        return None
+    if isinstance(value, bool):
+        return "ON" if value else "OFF"
+    return value if isinstance(value, str) else "" if value is None else json.dumps(value)
 
 
 def _string(scope: _Scope, values: list[str]) -> None:
@@ -198,3 +313,19 @@ def _string(scope: _Scope, values: list[str]) -> None:
             scope.vars[out] = re.sub(pattern, repl, text)
     elif mode in ("TOLOWER", "TOUPPER") and len(values) == 3:
         scope.vars[values[2]] = values[1].lower() if mode == "TOLOWER" else values[1].upper()
+    elif mode == "STRIP" and len(values) == 3:
+        scope.vars[values[2]] = values[1].strip()
+    elif mode in ("APPEND", "PREPEND") and len(values) >= 2:
+        old, new = scope.vars.get(values[1], ""), "".join(values[2:])
+        scope.vars[values[1]] = old + new if mode == "APPEND" else new + old
+    elif mode == "CONCAT" and len(values) >= 2:
+        scope.vars[values[1]] = "".join(values[2:])
+    elif mode == "SUBSTRING" and len(values) == 5:
+        text, begin, length = values[1], int(values[2]), int(values[3])
+        scope.vars[values[4]] = text[begin:] if length == -1 else text[begin:begin + length]
+    elif mode == "JSON" and len(values) >= 4 and values[2] == "GET":
+        found = _json(values[3], values[4:])
+        if found is None:
+            scope.vars.pop(values[1], None)
+        else:
+            scope.vars[values[1]] = found

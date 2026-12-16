@@ -74,6 +74,47 @@ vcpkg_from_github(OUT_SOURCE_PATH SOURCE_PATH REPO python/cpython REF v${{VERSIO
     assert downloads(portfile, "3.11.5")[0].urls == ("https://github.com/python/cpython/archive/v3.11.5.tar.gz",)
 
 
+SLJIT = f'''vcpkg_download_distfile(SLJIT_ARCHIVE
+    URLS "https://github.com/zherczeg/sljit/archive/${{sljit_ref}}.tar.gz"
+    FILENAME "zherczeg-sljit-${{sljit_ref}}.tar.gz"
+    SHA512 {SHA}
+)'''
+SLJIT_URL = ("https://github.com/zherczeg/sljit/archive/8d536bf.tar.gz",)
+
+
+@pytest.mark.parametrize("portfile, files", [
+    # A ref set in a function or macro of the portfile, and the download made in one.
+    (f'function(sljit_ref_of out)\n    set(${{out}} 8d536bf PARENT_SCOPE)\nendfunction()\n'
+     f'sljit_ref_of(sljit_ref)\n{SLJIT}', {}),
+    (f'macro(fetch_sljit ref)\n    set(sljit_ref "${{ref}}")\n{SLJIT}\nendmacro()\nfetch_sljit(8d536bf)', {}),
+    # Read from a port file: the port's vcpkg.json, a list of refs, a cmake file it includes.
+    (f'file(READ "${{CMAKE_CURRENT_LIST_DIR}}/vcpkg.json" manifest)\n'
+     f'string(JSON sljit_ref GET "${{manifest}}" sljit ref)\n{SLJIT}',
+     {"vcpkg.json": b'{"name": "pcre2", "sljit": {"ref": "8d536bf"}}'}),
+    (f'file(STRINGS "${{CMAKE_CURRENT_LIST_DIR}}/refs.txt" line REGEX "^sljit ")\n'
+     f'string(SUBSTRING "${{line}}" 6 -1 sljit_ref)\nstring(STRIP "${{sljit_ref}}" sljit_ref)\n{SLJIT}',
+     {"refs.txt": b"other 123\nsljit 8d536bf \n"}),
+    (f'include("${{CMAKE_CURRENT_LIST_DIR}}/sljit.cmake")\n{SLJIT}', {"sljit.cmake": b"set(sljit_ref 8d536bf)"}),
+    # Built up by other string and list commands.
+    (f'set(refs a 8d536bf)\nlist(GET refs 1 sljit_ref)\n{SLJIT}', {}),
+    (f'string(CONCAT sljit_ref 8d5 36)\nstring(APPEND sljit_ref bf)\n{SLJIT}', {}),
+])
+def test_a_download_whose_ref_the_portfile_works_out(portfile, files):
+    assert downloads(portfile, "10.47", files) == [
+        Download(SLJIT_URL, "zherczeg-sljit-8d536bf.tar.gz", SHA, (), main=False)]
+
+
+def test_a_function_keeps_its_variables_to_itself_and_a_file_outside_the_port_is_not_read():
+    portfile = f'''function(f)
+    set(sljit_ref 8d536bf)
+endfunction()
+f()
+file(READ "${{SOURCE_PATH}}/vcpkg.json" sljit_ref)
+{SLJIT}'''
+    with pytest.raises(RuntimeError, match="sljit_ref"):
+        downloads(portfile, "10.47", {"vcpkg.json": b"8d536bf"})
+
+
 def test_an_unresolvable_download_fails():
     portfile = f'vcpkg_from_github(OUT_SOURCE_PATH SOURCE_PATH REPO a/b REF ${{UNKNOWN}} SHA512 {SHA})'
     with pytest.raises(RuntimeError, match="REF"):

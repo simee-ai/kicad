@@ -125,7 +125,7 @@ def collect(root: Path, files: Iterable[Path], version: str, year: str, cache: P
     problems = []
     for name, dlls in sorted(built.items()):
         port = vcpkg.port(config, name, repo)
-        downloads = portfile.downloads(port.files["portfile.cmake"].decode(), port.version)
+        downloads = portfile.downloads(port.files["portfile.cmake"].decode(), port.version, port.files)
         fingerprints = {vcpkg.fingerprint(d, port.files) for d in downloads}
         archives = [(d.filename, _download(d, cache / WINDOWS_SOURCES, fetch)) for d in downloads]
         for dll in dlls:
