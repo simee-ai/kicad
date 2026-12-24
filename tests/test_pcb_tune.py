@@ -45,7 +45,8 @@ def test_a_length_rule_names_its_opt_only_when_given():
 
 
 def test_a_violation_reported_from_both_its_items_counts_once(tmp_path):
-    # DRC's threads list one clearance violation once or twice (A against B, B against A), varying by run
+    # DRC lists one clearance violation once or twice (A against B, B against A): the same for one board, but about 1 in
+    # 7 fresh tunes of the reference board differs from the rest
     def clearance(*uuids, actual="0.1650"):
         return {"type": "clearance", "description": f"Clearance violation ( clearance 0.2000 mm; actual {actual} mm)",
                 "items": [{"uuid": u} for u in uuids]}
