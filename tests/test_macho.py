@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 import tiny_macho
-from kicad_bundle.macho import Slice, check_minos, is_macho, loads, make_resolver, parse_install_id, parse_otool, parse_rpaths, slices
+from kicad_bundle.macho import Slice, check_minos, extract, is_macho, join, loads, make_resolver, parse_install_id, parse_otool, parse_rpaths, slices
 
 OTOOL = """/x/KiCad.app/Contents/MacOS/kicad-cli:
 \t/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa (compatibility version 1.0.0, current version 24.0.0)
@@ -66,10 +66,10 @@ def test_slices_read_a_librarys_own_version_and_the_libraries_it_links():
                                 "/System/Library/Frameworks/Security.framework/Versions/A/Security",
                                 "/usr/lib/libSystem.B.dylib"))
     found = slices(lib)["x86_64"]
-    assert found.version == "1.9.7"
+    assert (found.version, found.name) == ("1.9.7", "@rpath/libgit2.1.9.dylib")
     assert found.dylibs == frozenset({"libssl.4.dylib", "libcrypto.4.dylib", "Security", "libSystem.B.dylib"})
     plain = slices(tiny_macho.thin("arm64", "7ad804a6-c91b-3a8f-81db-2e0726d3d42e"))["arm64"]
-    assert (plain.version, plain.dylibs) == (None, frozenset())
+    assert (plain.version, plain.name, plain.dylibs) == (None, None, frozenset())
 
 
 OTOOL_L = """/x/kicad-cli:
@@ -132,3 +132,14 @@ def test_loads_reads_the_full_install_names_of_every_architecture_once():
     assert loads(arm) == list(deps)
     assert loads(tiny_macho.fat(("arm64", arm), ("x86_64", intel))) == [*deps, "/usr/lib/libSystem.B.dylib"]
     assert loads(b"#!/bin/sh\n" + b"\0" * 40) == []
+
+
+def test_join_makes_a_universal_image_of_each_architectures(tmp_path):
+    arm = tiny_macho.thin("arm64", "11111111-1111-1111-1111-111111111111", (11, 0))
+    intel = tiny_macho.thin("x86_64", "22222222-2222-2222-2222-222222222222", (14, 0))
+    fat = join({"arm64": arm, "x86_64": intel})
+    assert (extract(fat, "arm64"), extract(fat, "x86_64")) == (arm, intel)
+    path = tmp_path / "fat"
+    path.write_bytes(fat)
+    assert is_macho(path)
+    assert join({"arm64": arm}) == arm

@@ -143,3 +143,17 @@ def test_notices_of_a_bundle_built_from_a_simee_branch_say_kicad_is_modified(tmp
     assert "simee-ai/kicad commit 4e183959768bae7846a66b52135087adf24b82d4" in text
     assert "simee-kicad" not in text  # the private repo's name
     assert "modified" in text
+
+
+def test_a_component_simee_built_again_for_its_minimum_macos_says_so(tmp_path, builders):
+    contents = tmp_path / "full/KiCad.app/Contents"
+    third = macos_third_party.collect(contents, _app(contents), "10.0.8", UNTIL, tmp_path / "cache", fetch=None,
+                                      rebuilt=frozenset({"ngspice"}))
+    assert third.rows["arm64"][3] == (
+        "PlugIns/sim/libngspice.0.dylib", "ngspice 45.2",
+        f"https://git.code.sf.net/p/ngspice/ngspice ngspice-45.2 at {'a' * 10} "
+        "(built by simee as kicad-mac-builder b0b0b0b0b0 does)")
+    assert "built by simee" not in third.rows["arm64"][2][2]  # wxWidgets is the official one
+    root = tmp_path / "kicad-cli-10.0.8-macos-arm64"
+    macos_third_party.write_notices(third, root, "arm64", "10.0.8", "kicad-cli-10.0.8-macos-sources.tar")
+    assert "built by simee" in (root / "THIRD-PARTY.txt").read_text().split("file\t")[0]

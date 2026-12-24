@@ -8,6 +8,7 @@ the same version's bottle for another tag (_from_source)."""
 
 import hashlib
 import io
+import itertools
 import json
 import re
 import tarfile
@@ -112,11 +113,22 @@ def patches(rb: str) -> list[tuple[str, str | None]]:
     return found
 
 
+def _stable(rb: str) -> tuple[str, str]:
+    """(what holds the formula's own url: its `stable do` block or all of it, the indent of that url's line)."""
+    stable = re.search(r"^  stable do\n(.*?)^  end\b", rb, re.M | re.S)
+    return (stable.group(1), " " * 4) if stable else (rb, " " * 2)
+
+
+def mirrors(rb: str) -> list[str]:
+    """Where else the formula says its source archive is (not its resources' or patches')."""
+    body, indent = _stable(rb)
+    return re.findall(rf'^{indent}mirror\s+"([^"]+)"', body, re.M)
+
+
 def formula_source(rb: str) -> tuple[str, str]:
     """(url, sha256) of the formula's source archive: its top-level url, or the one in its `stable do`
     block. For bottles built before Homebrew shipped an SBOM in each one."""
-    stable = re.search(r"^  stable do\n(.*?)^  end\b", rb, re.M | re.S)
-    body, indent = (stable.group(1), " " * 4) if stable else (rb, " " * 2)
+    body, indent = _stable(rb)
     url = re.search(rf'^{indent}url\s+"([^"]+)"\s*$', body, re.M)
     digest = re.search(rf'^{indent}sha256\s+"([0-9a-f]{{64}})"', body, re.M)
     if not (url and digest):
@@ -162,15 +174,16 @@ def bottle_at(name: str, tag: str, until: str, cache: Path, fetch: Fetch) -> Bot
 
 def _bottle_info(name: str, sha256: str, cache: Path, fetch: Fetch) -> Path:
     """cache/<sha256>/: uuids.json (UUID of each Mach-O file in the bottle -> its path in the keg), libs.json
-    (file name -> [own version, the libraries it links] of each of its Mach-O images), version, formula.rb
-    (the formula it was built from) and sbom.spdx.json (if it has one). The bottle isn't kept."""
+    (file name -> [own version, the libraries it links] of each of its Mach-O images), names.json (install
+    name, without its folder, -> path in the keg), version, formula.rb (the formula it was built from) and
+    sbom.spdx.json (if it has one). The bottle isn't kept."""
     info = cache / sha256
-    if (info / "libs.json").exists():  # written last
+    if (info / "names.json").exists():  # written last
         for f in info.iterdir():
             f.touch()  # marks it used, so cache.prune keeps it
         return info
     data = _blob(name, sha256, fetch)
-    uuids, libs, extra = {}, {}, {}
+    uuids, libs, names, extra = {}, {}, {}, {}
     with tarfile.open(fileobj=io.BytesIO(data)) as tar:
         for member in tar:
             parts = member.name.split("/")
@@ -186,10 +199,13 @@ def _bottle_info(name: str, sha256: str, cache: Path, fetch: Fetch) -> Path:
                 for s in macho.slices(tar.extractfile(member).read()).values():
                     uuids[s.uuid] = rel
                     libs.setdefault(parts[-1], []).append(_linked(s))
+                    if s.name:
+                        names[s.name.rsplit("/", 1)[-1]] = rel
     for file, content in extra.items():
         write_atomically(info / file, lambda f: f.write(content))
     write_atomically(info / "uuids.json", lambda f: f.write(json.dumps(uuids, indent=1).encode()))
     write_atomically(info / "libs.json", lambda f: f.write(json.dumps(libs, indent=1).encode()))
+    write_atomically(info / "names.json", lambda f: f.write(json.dumps(names, indent=1).encode()))
     return info
 
 
@@ -200,16 +216,21 @@ def _linked(s: Slice) -> list:
 
 def _walk(name: str, until: str, cache: Path, fetch: Fetch, tags: Callable[[str, dict[str, str]], list[str]],
           accept: Callable[[Path], bool],
-          enough: Callable[[list[Bottle], list[Path]], bool] | None = None) -> tuple[list[Bottle], int]:
+          enough: Callable[[list[Bottle], list[Path]], bool] | None = None,
+          since: str | None = None) -> tuple[list[Bottle], int]:
     """Walk the formula's history back from until, trying the bottles of tags(formula text, its bottle
     shas) at each commit, until accept(bottle info) holds; returns that bottle at the commit that added
     it (none if none did) and how many bottles were tried. Later commits may still name it (a version
     bump keeps the old bottle block until Homebrew's separate "update bottle" commit) while their
     formula and patch files already belong to the next version. With enough, the walk goes on past the
     first bottle accepted, collecting every one accepted (newest first), until enough(them, the infos of
-    the bottles tried and not accepted since the first) holds."""
+    the bottles tried and not accepted since the first) holds. since: the commit to start at, rather than
+    the newest."""
     tried, found, rejected = [], [], []
-    for commit, rb in _history(name, until, fetch):
+    history = _history(name, until, fetch)
+    if since:
+        history = itertools.dropwhile(lambda c: c[0] != since, history)
+    for commit, rb in history:
         shas = bottle_shas(rb)
         if found and shas.get(found[-1].tag) == found[-1].sha256:
             found[-1] = replace(found[-1], commit=commit)
@@ -312,6 +333,30 @@ def match(name: str, arch: str, libs: dict[str, Slice], until: str, cache: Path,
     return found[0] if found else _from_source(name, tag, libs, until, cache, fetch, tried)
 
 
+def _names(info: Path) -> dict[str, str]:
+    return json.loads((info / "names.json").read_text())
+
+
+def newest_for(name: str, arch: str, macos: tuple[int, int], names: set[str], until: str, cache: Path, fetch: Fetch,
+               since: str | None = None) -> Bottle:
+    """The newest bottle of formula name that runs on this macOS (built for it, or for an older one when that
+    formula has none for it) with a library of each of these install names, before until and, with since, no
+    newer than that homebrew-core commit: what can replace libraries built for a newer macOS (retarget.py)."""
+    allowed = [bottle_tag(arch, (major, 0)) for major in sorted(MACOS, reverse=True) if major <= macos[0]]
+    found, tried = _walk(name, until, cache, fetch, lambda rb, shas: [t for t in allowed if t in shas][:1],
+                         lambda info: names <= _names(info).keys(), since=since)
+    if not found:
+        raise RuntimeError(f"{name}: no bottle before {since or until} for {arch} macOS {macos[0]}.{macos[1]} or "
+                           f"older has {sorted(names)} (tried {tried})")
+    return found[0]
+
+
+def library(bottle: Bottle, name: str, cache: Path, fetch: Fetch) -> bytes:
+    """The bottle's library with this install name."""
+    with tarfile.open(archive(bottle, cache, fetch)) as tar:
+        return tar.extractfile(f"{bottle.formula}/{bottle.version}/{_names(bottle.info)[name]}").read()
+
+
 def sources(bottle: Bottle, cache: Path, fetch: Fetch) -> list[tuple[str, Path]]:
     """(name in the sources archive, cached file): the source archive the bottle's SBOM names, each
     patch its formula applies, in order (patches/<nn>-<name>), and the formula itself (<formula>.rb).
@@ -324,7 +369,7 @@ def sources(bottle: Bottle, cache: Path, fetch: Fetch) -> list[tuple[str, Path]]
         digest = next(c["checksumValue"] for c in archive["checksums"] if c["algorithm"] == "SHA256")
     else:  # bottled before Homebrew put an SBOM in each bottle
         url, digest = formula_source(rb)
-    files = [(_basename(url), cached_file(_basename(url), url, digest, cache, fetch))]
+    files = [(_basename(url), cached_file(_basename(url), url, digest, cache, fetch, mirrors=mirrors(rb)))]
     for n, (where, digest) in enumerate(patches(rb), 1):
         name = f"patches/{n:02d}-{_basename(where)}"
         if digest:

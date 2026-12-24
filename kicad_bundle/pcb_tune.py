@@ -97,12 +97,14 @@ def tune(cli: list[str], pcb: Path, *args: str, output: Path | None = None) -> t
 
 
 def drc(cli: list[str], pcb: Path, refill: bool = False) -> list[dict]:
-    """`pcb drc` of pcb: its violations (unconnected items among them), less IGNORED's."""
+    """`pcb drc` of pcb: its violations (unconnected items among them), less IGNORED's. One that DRC lists from
+    both its items (A against B and B against A, which varies from run to run) is kept once."""
     out = pcb.with_name(pcb.stem + "-drc.json")
     subprocess.run([*cli, "pcb", "drc", "--format", "json", "--severity-all", *(["--refill-zones"] if refill else []),
                     "-o", str(out), str(pcb)], env=kicad_env(pcb.parent), capture_output=True)
     report = json.loads(out.read_text(encoding="utf-8"))
-    return [v for v in report["violations"] + report["unconnected_items"] if v["type"] not in IGNORED]
+    found = [v for v in report["violations"] + report["unconnected_items"] if v["type"] not in IGNORED]
+    return list({(v["type"], v["description"], *sorted(i["uuid"] for i in v["items"])): v for v in found}.values())
 
 
 def violations(cli: list[str], pcb: Path, refill: bool = False) -> list[str]:

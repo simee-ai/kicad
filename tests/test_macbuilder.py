@@ -29,6 +29,14 @@ NGSPICE_CMAKE = """ExternalProject_Add(
     GIT_REPOSITORY git://git.code.sf.net/p/ngspice/ngspice
     GIT_TAG ngspice-45.2
     UPDATE_COMMAND      ""
+    PATCH_COMMAND       ""
+    CONFIGURE_COMMAND ./autogen.sh
+    COMMAND ./configure --prefix=${ngspice_INSTALL_DIR} --with-ngshared
+        --enable-xspice --enable-cider --disable-debug --disable-openmp
+        LDFLAGS=-L/usr/local/opt/bison/lib
+    BUILD_COMMAND  ${BIN_DIR}/run-with-path.sh ${CMAKE_MAKE_PROGRAM} /usr/local/opt/bison/bin:$ENV{PATH}
+    BUILD_IN_SOURCE 1
+    INSTALL_COMMAND make install
 )
 """
 LISTS = "set( PYTHON_VERSION 3.9.13 )\nset( PYTHON_X_Y_VERSION 3.9 )\n"
@@ -59,7 +67,8 @@ def test_pins_come_from_the_builders_release_branch_as_it_was_at_the_release():
 
     assert macbuilder.pins("10.0.6", "2026-08-29T15:43:28Z", fetch) == Pins(
         "kmb1", GitSource("https://gitlab.com/kicad/code/wxWidgets.git", "kicad/macos-wx-3.2"),
-        GitSource("https://git.code.sf.net/p/ngspice/ngspice", "ngspice-45.2"), "3.9.13", WX_CMAKE)
+        GitSource("https://git.code.sf.net/p/ngspice/ngspice", "ngspice-45.2"), "3.9.13", WX_CMAKE,
+        NGSPICE_CMAKE)
 
 
 def test_a_release_candidate_from_before_its_release_branch_takes_the_pins_from_master():
@@ -165,3 +174,9 @@ def test_wx_build_is_the_builders_release_configure_and_make_command():
     assert build.configure == ["--prefix=/w/wx", "--with-macosx-version-min=11.6", "--enable-monolithic",
                                "--with-opengl"]
     assert build.make == ["BUILD=release"]
+
+
+def test_ngspice_configure_is_the_builders_without_its_homebrews_paths():
+    assert macbuilder.ngspice_configure(NGSPICE_CMAKE, prefix="/w/ngspice") == [
+        "--prefix=/w/ngspice", "--with-ngshared", "--enable-xspice", "--enable-cider", "--disable-debug",
+        "--disable-openmp"]

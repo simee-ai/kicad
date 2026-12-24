@@ -9,8 +9,8 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from kicad_bundle import (imports, macbuilder, macho, macos_build, macos_third_party, release, simee_source, smoke,
-                          third_party)
+from kicad_bundle import (imports, macbuilder, macho, macos_build, macos_third_party, release, retarget, simee_source,
+                          smoke, third_party)
 from kicad_bundle.bundle import KIFACES, PLUGINS_3D, archive, copy_tree, prune, remove
 from kicad_bundle.closure import closure
 from kicad_bundle.fetch import fetch_url
@@ -58,6 +58,13 @@ def _overlay(app_contents: Path, built: dict[str, Path], arch: str) -> None:
     macos_build.check_imports(app_contents, [app_contents / rel for rel in built], arch)
 
 
+def check_bundle(app_contents: Path, arch: str) -> None:
+    """Every Mach-O file of a finished bundle runs on simee's minimum macOS and finds what it imports."""
+    files = [f for f in sorted(app_contents.rglob("*")) if f.is_file() and not f.is_symlink() and macho.is_macho(f)]
+    macho.check_minos(files, retarget.MIN_MACOS)
+    macos_build.check_imports(app_contents, files, arch)
+
+
 def _smoke(cli: list[str] | None, arch: str, simee_built: bool) -> None:
     if cli is None:
         print(f"  smoke test skipped: can't run {arch} on {platform.machine()}")
@@ -88,20 +95,20 @@ def package(version: str, out_dir: Path, cache: Path, work: Path, run_smoke: boo
         app = next(mnt.glob("*/KiCad.app"), None) or next(mnt.glob("KiCad.app"))
         copy_tree(app, full, exclude=tuple(f"Contents/{d}" for d in DROP))
     contents = full / "Contents"
+    until, macos = found.published_at, retarget.MIN_MACOS
+    pins = macbuilder.pins(version, until, fetch_url)
+    rebuilt = retarget.retarget(contents, [contents / r for r in ROOTS], ARCHES, macos, until, cache, fetch_url, {
+        "ngspice": lambda arch: macos_build.build_ngspice(pins, arch, macos, until, cache, fetch_url,
+                                                          work / f"ngspice-{arch}")})
 
-    missing: list[tuple[str, str]] = []
-    keep = closure([contents / r for r in ROOTS], deps=macho.deps, resolve=macho.make_resolver(contents),
-                   missing=missing)
-    if missing:
-        raise RuntimeError(f"unresolved libraries: {missing}")
+    # every architecture's: a library replaced for one of them can load others than the official one
+    keep = closure([contents / r for r in ROOTS], deps=lambda f: macho.loads(f.read_bytes()),
+                   resolve=macho.make_resolver(contents))
     third = macos_third_party.collect(contents.resolve(), sorted({k.resolve() for k in keep}), version,
-                                      found.published_at, cache, archs=ARCHES)
+                                      until, cache, archs=ARCHES, rebuilt=rebuilt)
     sources = f"kicad-cli-{version}-macos-sources.tar"
     own = sorted(str(k.relative_to(contents.resolve())) for k in {k.resolve() for k in keep}
                  if macos_third_party.KICAD.fullmatch(k.name))
-    if sha:
-        until = found.published_at
-        pins = macbuilder.pins(version, until, fetch_url)
 
     built = []
     for arch in ARCHES:
@@ -120,6 +127,7 @@ def package(version: str, out_dir: Path, cache: Path, work: Path, run_smoke: boo
             official = macos_build.Official(contents, f"{minos[0]}.{minos[1]}", pins, until)
             _overlay(app_contents, macos_build.build_kicad(src, own, arch, official, third.bottles[arch], cache,
                                                            fetch_url, work / f"build-{arch}"), arch)
+        check_bundle(app_contents, arch)
         macos_third_party.write_notices(third, root, arch, version, sources, simee_sha=sha)
         if run_smoke:
             _smoke(_cli_command(app_contents / "MacOS" / "kicad-cli", arch), arch, simee_built=bool(sha))

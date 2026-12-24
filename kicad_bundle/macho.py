@@ -74,6 +74,7 @@ class Slice:
     # a keg that names none it is (homebrew._from_source)
     version: str | None = None
     dylibs: frozenset[str] = frozenset()
+    name: str | None = None  # its install name (LC_ID_DYLIB's), which what links it asks for
 
 
 KEG = re.compile(rb"/Cellar/([\w@+.-]+)/(\d[\w+.-]*)/")
@@ -92,12 +93,13 @@ def _slice(data: bytes, offset: int, length: int) -> tuple[str, Slice] | None:
     magic, cpu, _, _, ncmds = struct.unpack_from("<IiiII", data, offset)
     if magic != 0xFEEDFACF or cpu not in ARCHS:
         return None
-    found, minos, own, dylibs, at = "", (0, 0), None, set(), offset + 32
+    found, minos, own, name, dylibs, at = "", (0, 0), None, None, set(), offset + 32
     for _ in range(ncmds):
         cmd, size = struct.unpack_from("<II", data, at)
         if cmd == LC_ID_DYLIB:
             v = struct.unpack_from("<I", data, at + 16)[0]
             own = f"{v >> 16}.{(v >> 8) & 0xFF}.{v & 0xFF}"
+            name = _dylib_name(data, at, size)
         elif cmd in LOADS:
             dylibs.add(_dylib_name(data, at, size).rsplit("/", 1)[-1])
         elif cmd == LC_UUID:
@@ -107,7 +109,7 @@ def _slice(data: bytes, offset: int, length: int) -> tuple[str, Slice] | None:
             minos = (version >> 16, (version >> 8) & 0xFF)
         at += size
     kegs = frozenset((f.decode(), v.decode()) for f, v in KEG.findall(data, offset, offset + length))
-    return ARCHS[cpu], Slice(found, minos, kegs, own, frozenset(dylibs))
+    return ARCHS[cpu], Slice(found, minos, kegs, own, frozenset(dylibs), name)
 
 
 def _ranges(data: bytes) -> list[tuple[int, int]]:
@@ -146,6 +148,20 @@ def extract(data: bytes, arch: str) -> bytes:
         if len(data) >= o + 32 and (s := _slice(data, o, length)) and s[0] == arch:
             return data[o:o + length]
     raise RuntimeError(f"no {arch} image in this Mach-O file")
+
+
+def join(images: dict[str, bytes]) -> bytes:
+    """A fat Mach-O file of each architecture's thin image (the image itself, if there is one), as `lipo -create`
+    writes it."""
+    if len(images) == 1:
+        return next(iter(images.values()))
+    page = 1 << 14  # arm64's: what dyld maps an image at
+    head, body, at = struct.pack(">II", 0xCAFEBABE, len(images)), b"", page
+    for data in images.values():
+        cpu, subtype = struct.unpack_from("<ii", data, 4)
+        head += struct.pack(">iiIII", cpu, subtype, at + len(body), len(data), 14)
+        body += data.ljust(-(-len(data) // page) * page, b"\0")
+    return head.ljust(page, b"\0") + body
 
 
 def is_macho(path: Path) -> bool:

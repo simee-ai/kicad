@@ -10,6 +10,8 @@ import hashlib
 import re
 from pathlib import Path
 
+from kicad_bundle.retarget import MIN_MACOS
+
 
 def next_tag(version: str, existing: list[str], prefix: str = "cli") -> str:
     """<prefix>-<version>-<n>: n counts our builds of that version (cli: kicad-cli of a KiCad release)."""
@@ -32,18 +34,20 @@ def release_notes(version: str, run_url: str, assets: list[str], simee_sha: str 
     if simee_sha:
         commit = f"https://github.com/simee-ai/kicad/commit/{simee_sha}"
         origin = (f"KiCad {version} with simee's changes (`kicad-cli sch import` among them), its own files built\n"
-                  f"from simee-ai/kicad {commit}, on the official release's libraries")
+                  f"from simee-ai/kicad {commit}, with the libraries described below")
         source = f"`kicad-{version}-source.tar.gz` is attached: the source of {commit}"
     else:
         origin = f"the official, unmodified KiCad {version} release"
         source = (f"`kicad-{version}-source.tar.gz` is attached, and the same tag is upstream at\n"
                   f"https://gitlab.com/kicad/code/kicad/-/tags/{version}")
+    macos = ".".join(map(str, MIN_MACOS))
     return f"""Trimmed `kicad-cli` from {origin}: just what
 `kicad-cli sch ...`, `fp ...` and `pcb ...` need (the schematic, footprint-assignment and PCB modules, so
 ERC, footprint upgrades, gerbers, drill, STEP, VRML and SVG exports, headless 3D renders and board imports
 work, and their shared libraries; and the plugins that load the 3D models a board brings, STEP, VRML and IDF),
 re-signed ad hoc on macOS.
-Unpack and run `kicad-cli` (macOS: `KiCad.app/Contents/MacOS/kicad-cli`; Windows 10 or newer: `bin\\kicad-cli.exe`;
+Unpack and run `kicad-cli` (macOS {macos} or newer: `KiCad.app/Contents/MacOS/kicad-cli`;
+Windows 10 or newer: `bin\\kicad-cli.exe`;
 Linux x86_64 or arm64: `bin/kicad-cli`, which needs glibc 2.39 or newer, e.g. Ubuntu 24.04 or Debian 13).
 Set `KICAD_CONFIG_HOME`, `KICAD_DOCUMENTS_HOME` and `KICAD_CACHE_HOME` to keep it out of the user's home.
 
@@ -55,8 +59,9 @@ on the Debian image it is built from, for arm64, with its Debian packages at the
 `kicad-cli-{version}-linux-arm64-sources.tar`.
 
 The macOS libraries come from Homebrew bottles (each matched to its bottle by Mach-O UUID) and from
-what KiCad's macOS builder builds itself (its wxWidgets fork, ngspice, Python). Each macOS bundle's
-`THIRD-PARTY.txt` names the component of every library, with its licence files in
+what KiCad's macOS builder builds itself (its wxWidgets fork, ngspice, Python). Where the official release's
+library needs a newer macOS than {macos}, the one here is a Homebrew bottle's for an older macOS, or built by simee
+the way KiCad's builder does. Each macOS bundle's `THIRD-PARTY.txt` names the component of every library, with its licence files in
 `KiCad.app/Contents/Resources/Licenses/<component>/`; `kicad-cli-{version}-macos-sources.tar` (both
 architectures) holds the source of every one of them, with Homebrew's formula and patches.
 

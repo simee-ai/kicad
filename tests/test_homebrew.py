@@ -2,6 +2,7 @@ import gzip
 import hashlib
 import io
 import json
+import re
 import tarfile
 import urllib.error
 from urllib.parse import urlparse
@@ -366,3 +367,97 @@ def test_archive_keeps_the_bottle_for_pouring(tmp_path):
 def test_bottle_at_is_the_newest_bottle_for_the_tag_before_a_date(tmp_path):
     bottle = homebrew.bottle_at("glib", "arm64_sonoma", "2026-08-29T15:43:28Z", tmp_path, FakeWeb())
     assert (bottle.version, bottle.tag, bottle.commit) == ("2.88.4", "arm64_sonoma", "c3")
+
+
+UNTIL = "2026-08-29T15:43:28Z"
+GLIB = "libglib-2.0.0.dylib"
+
+
+def _dropped_sonoma() -> tuple[FakeWeb, str]:
+    """Homebrew stopped bottling for macOS 14 after 2.88.3: 2.88.4 (c3) has a bottle for 15 only (simee-kicad#68)."""
+    web = FakeWeb()
+    old = _bottle("2.88.3", OLD, links=("/usr/lib/libSystem.B.dylib",))
+    new = _bottle("2.88.4", NEW, links=("/usr/lib/libSystem.B.dylib",))
+    old_sha, new_sha = (hashlib.sha256(b).hexdigest() for b in (old, new))
+    web.blobs = {old_sha: old, new_sha: new}
+    web.rb = {"c3": _rb(new_sha, "2.88.4").replace("arm64_sonoma", "arm64_sequoia").replace("sonoma: ", "sequoia: "),
+              "c2": _rb(old_sha, "2.88.4"), "c1": _rb(old_sha)}
+    return web, old_sha
+
+
+def test_newest_for_is_the_newest_bottle_that_runs_on_an_older_macos(tmp_path):
+    web, old_sha = _dropped_sonoma()
+    found = homebrew.newest_for("glib", "arm64", (14, 0), {GLIB}, UNTIL, tmp_path, web)
+    assert (found.version, found.tag, found.sha256, found.commit) == ("2.88.3", "arm64_sonoma", old_sha, "c1")
+
+
+def test_newest_for_takes_a_bottle_for_an_even_older_macos(tmp_path):
+    web, _ = _dropped_sonoma()
+    web.rb = {c: rb.replace("arm64_sonoma", "arm64_ventura") for c, rb in web.rb.items()}  # graphite2 1.3.14
+    assert homebrew.newest_for("glib", "arm64", (14, 0), {GLIB}, UNTIL, tmp_path, web).tag == "arm64_ventura"
+
+
+def test_newest_for_is_no_newer_than_the_bottle_it_replaces(tmp_path):
+    web = FakeWeb()  # both versions have a macOS 14 bottle; KiCad's machine had the older formula, c1
+    new, old = _bottle("2.88.4", NEW, links=()), _bottle("2.88.3", OLD, links=())
+    new_sha, old_sha = (hashlib.sha256(b).hexdigest() for b in (new, old))
+    web.blobs = {new_sha: new, old_sha: old}
+    web.rb = {"c3": _rb(new_sha, "2.88.4"), "c2": _rb(old_sha, "2.88.4"), "c1": _rb(old_sha)}
+    assert homebrew.newest_for("glib", "arm64", (14, 0), {GLIB}, UNTIL, tmp_path, web).version == "2.88.4"
+    assert homebrew.newest_for("glib", "arm64", (14, 0), {GLIB}, UNTIL, tmp_path, web, since="c1").version == "2.88.3"
+
+
+def test_newest_for_refuses_bottles_whose_libraries_have_other_install_names(tmp_path):
+    web, _ = _dropped_sonoma()
+    with pytest.raises(RuntimeError, match=r"glib: no bottle .*macOS 14\.0.*libglib-3\.0\.0\.dylib"):
+        homebrew.newest_for("glib", "arm64", (14, 0), {"libglib-3.0.0.dylib"}, UNTIL, tmp_path, web)
+
+
+def test_library_is_the_file_of_a_bottle_with_an_install_name(tmp_path):
+    web, _ = _dropped_sonoma()
+    found = homebrew.newest_for("glib", "arm64", (14, 0), {GLIB}, UNTIL, tmp_path, web)
+    assert homebrew.library(found, GLIB, tmp_path, web) == tiny_macho.thin(
+        "arm64", OLD, (15, 0), (f"@@HOMEBREW_PREFIX@@/opt/glib/lib/{GLIB}", "8803.0.0"),
+        ("/usr/lib/libSystem.B.dylib",))
+
+
+def test_mirrors_are_the_source_archives_own():
+    gettext = '''class Gettext < Formula
+  url "https://ftpmirror.gnu.org/gettext/gettext-1.0.tar.gz"
+  mirror "https://ftp.gnu.org/gnu/gettext/gettext-1.0.tar.gz"
+  mirror "http://ftp.gnu.org/gnu/gettext/gettext-1.0.tar.gz"
+  sha256 "85"
+  resource "other" do
+    url "https://example.org/other.tar.gz"
+    mirror "https://mirror.example.org/other.tar.gz"
+  end
+end
+'''
+    assert homebrew.mirrors(gettext) == ["https://ftp.gnu.org/gnu/gettext/gettext-1.0.tar.gz",
+                                         "http://ftp.gnu.org/gnu/gettext/gettext-1.0.tar.gz"]
+    stable = '''class X < Formula
+  stable do
+    url "https://a.example/x.tar.gz"
+    mirror "https://b.example/x.tar.gz"
+  end
+end
+'''
+    assert homebrew.mirrors(stable) == ["https://b.example/x.tar.gz"]
+    assert homebrew.mirrors('class Y < Formula\n  url "https://a.example/y.tar.gz"\nend\n') == []
+
+
+def test_a_source_whose_host_fails_comes_from_the_formulas_mirror(tmp_path):
+    web, mirror = FakeWeb(), "https://mirror.example/glib-2.88.3.tar.xz"
+    rb = re.sub(r'(?m)^(    )(url "https://download\.gnome\.org.*)$', rf'\1\2\n\1mirror "{mirror}"', STABLE_RB)
+    web.blobs = {hashlib.sha256(b).hexdigest(): b for b in [_bottle("2.88.3", OLD, sbom=False, rb=rb)]}
+    web.rb = {c: _rb(next(iter(web.blobs))) for c in ("c3", "c2", "c1")}
+
+    def fetch(url):
+        if url.startswith("https://download.gnome.org/"):
+            raise urllib.error.URLError("no route")
+        return SOURCE if url == mirror else web(url)
+
+    bottle = homebrew.match("glib", "arm64", {"libglib-2.0.0.dylib": Slice(OLD, (14, 0))},
+                            "2026-08-29T15:43:28Z", tmp_path / "bottles", fetch)
+    files = dict(homebrew.sources(bottle, tmp_path / "sources", fetch))
+    assert files["glib-2.88.3.tar.xz"].read_bytes() == SOURCE

@@ -2,9 +2,11 @@
 skew rules. The tests that run kicad-cli skip without KICAD_CLI (a kicad-cli built from a simee/<version> branch)."""
 
 import collections
+import json
 import os
 import shlex
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -40,6 +42,20 @@ def test_a_length_rule_names_its_opt_only_when_given():
     assert length_rule("SIG_A", 44.9, 45.1) == (
         "(rule \"SIG_A length\" (condition \"A.NetName == 'SIG_A'\") (constraint length (min 44.9mm) (max 45.1mm)))")
     assert "(opt 45mm)" in length_rule("SIG_A", 44.9, 45.1, 45)
+
+
+def test_a_violation_reported_from_both_its_items_counts_once(tmp_path):
+    # DRC's threads list one clearance violation once or twice (A against B, B against A), varying by run
+    def clearance(*uuids, actual="0.1650"):
+        return {"type": "clearance", "description": f"Clearance violation ( clearance 0.2000 mm; actual {actual} mm)",
+                "items": [{"uuid": u} for u in uuids]}
+    report = {"violations": [clearance("a", "b"), clearance("b", "a"), clearance("a", "c"),
+                             clearance("a", "b", actual="0.1000")], "unconnected_items": []}
+    stub = tmp_path / "stub.py"
+    stub.write_text(f"import sys\nopen(sys.argv[sys.argv.index('-o') + 1], 'w').write({json.dumps(report)!r})\n",
+                    encoding="utf-8")
+    pcb = project(tmp_path, "twice", [])
+    assert violations([sys.executable, str(stub)], pcb) == ["clearance"] * 3
 
 
 @needs_cli

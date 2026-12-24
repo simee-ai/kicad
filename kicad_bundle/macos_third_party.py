@@ -25,7 +25,10 @@ NOTICE = """kicad-cli {version} for macOS {arch}, {origin}
 Every other library comes unmodified from the component listed below: a Homebrew bottle (the one
 holding a file with the library's Mach-O UUID), a Homebrew keg built from source on KiCad's build
 machine where no bottle holds the library (its formula and source are those of the same version's
-bottle named), or what KiCad's macOS builder, kicad-mac-builder, builds itself. Each component's licence files are in KiCad.app/Contents/Resources/Licenses/<component>/.
+bottle named), or what KiCad's macOS builder, kicad-mac-builder, builds itself. Where the official
+library needs a newer macOS than this bundle, the one here is a bottle's for an older macOS, or
+built by simee the way kicad-mac-builder does. Each component's licence files are in
+KiCad.app/Contents/Resources/Licenses/<component>/.
 The complete corresponding source of each component, with Homebrew's formula and patches, is in
 {sources}, attached to the same release.
 {credits}
@@ -71,8 +74,10 @@ def _require(needle: bytes, files: list[Path], what: str) -> None:
         raise RuntimeError(f"{what} doesn't match the bundled {sorted(f.name for f in files)}")
 
 
-def _built(name: str, files: list[Path], pins, until: str, cache: Path, fetch: Fetch) -> tuple[Component, str]:
-    """A component kicad-mac-builder builds, checked against the version string in its binaries."""
+def _built(name: str, files: list[Path], pins, until: str, cache: Path, fetch: Fetch,
+           rebuilt: bool) -> tuple[Component, str]:
+    """A component kicad-mac-builder builds, checked against the version string in its binaries. rebuilt: by
+    simee, the same way (retarget.py)."""
     builder = f"kicad-mac-builder {pins.builder[:10]}"
     if name == "Python":
         source = python_source(pins.python, cache, fetch)
@@ -91,13 +96,15 @@ def _built(name: str, files: list[Path], pins, until: str, cache: Path, fetch: F
         version = pin.ref.removeprefix("ngspice-")
         _require(b"\0" + version.encode() + b"\0", files, f"ngspice {version} ({pin.ref})")
     return (Component(name, version, f"{name}-{version}-{sha[:12]}", source, ((source.name, source),)),
-            f"{pin.url} {pin.ref} at {sha[:10]} ({builder})")
+            f"{pin.url} {pin.ref} at {sha[:10]} ({f'built by simee as {builder} does' if rebuilt else builder})")
 
 
 def collect(contents: Path, files: Iterable[Path], version: str, until: str, cache: Path,
-            fetch: Fetch = fetch_url, archs: tuple[str, ...] = ("arm64", "x86_64")) -> ThirdParty:
+            fetch: Fetch = fetch_url, archs: tuple[str, ...] = ("arm64", "x86_64"),
+            rebuilt: frozenset[str] = frozenset()) -> ThirdParty:
     """The component of every file under a (universal) KiCad.app/Contents, KiCad's own aside, per
-    architecture, with their sources fetched into cache. until: when KiCad published the release."""
+    architecture, with their sources fetched into cache. until: when KiCad published the release. rebuilt:
+    the components simee built again rather than took from the official app (retarget.py)."""
     brewed: dict[str, list[Path]] = defaultdict(list)
     built: dict[str, list[Path]] = defaultdict(list)
     unknown = []
@@ -135,7 +142,7 @@ def collect(contents: Path, files: Iterable[Path], version: str, until: str, cac
     if built:
         pins = macbuilder.pins(version, until, fetch)
         for name, libs in sorted(built.items()):
-            component, origin = _built(name, libs, pins, until, cache / MACOS_SOURCES, fetch)
+            component, origin = _built(name, libs, pins, until, cache / MACOS_SOURCES, fetch, name in rebuilt)
             components[(name, component.version)] = component
             for arch in archs:
                 rows[arch] += [(str(f.relative_to(contents)), f"{name} {component.version}", origin) for f in libs]

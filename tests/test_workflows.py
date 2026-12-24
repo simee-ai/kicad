@@ -109,3 +109,12 @@ def test_macos_jobs_run_on_macos_15():
 
 def test_the_kicad_mirror_has_only_kicad_workflows():
     assert {path.name for path in WORKFLOWS.glob("*.yml")} == {"package.yml", "test.yml"}
+
+
+def test_the_macos_job_has_what_building_ngspice_needs():
+    # a DMG whose ngspice needs a newer macOS than simee's minimum has it built again (simee-kicad#68)
+    text = (WORKFLOWS / "package.yml").read_text()
+    macos = text[text.index("\n  macos:"):text.index("\n  windows:")]
+    install = next(line for line in macos.splitlines() if "brew install" in line)
+    assert {"autoconf", "automake", "libtool", "bison"} <= set(install.split())
+    assert "$(brew --prefix bison)/bin" in macos  # keg-only, and macOS's own bison is too old

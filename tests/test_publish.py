@@ -70,3 +70,13 @@ def test_release_notes_of_a_simee_build_say_what_changed_and_where_the_source_is
     assert "kicad-10.0.6-source.tar.gz" in text
     assert "https://gitlab.com/kicad/code/kicad/-/tags/10.0.6" not in text
     assert "unmodified" in release_notes("10.0.6", "https://run/1", [])
+
+
+def test_release_notes_say_which_macos_libraries_are_not_the_official_ones():
+    # libraries that need a newer macOS than simee's minimum are replaced (simee-kicad#68)
+    for sha in (None, "4e18395976" + "0" * 30):
+        text = " ".join(release_notes("10.0.8", "https://run/1", [], simee_sha=sha).split())
+        assert "on the official release's libraries" not in text
+        assert "macOS 14.0 or newer" in text
+        assert "a Homebrew bottle's for an older macOS" in text
+        assert "built by simee" in text

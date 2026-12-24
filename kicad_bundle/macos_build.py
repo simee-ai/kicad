@@ -201,6 +201,22 @@ def build_wx(official: Official, arch: str, cache: Path, fetch: Fetch, work: Pat
     return wx_config
 
 
+def build_ngspice(pins: macbuilder.Pins, arch: str, macos: tuple[int, int], until: str, cache: Path, fetch: Fetch,
+                  work: Path) -> bytes:
+    """kicad-mac-builder's ngspice library for one architecture, built as its ngspice.cmake does but for this
+    macOS: its own build takes the build machine's."""
+    source = macbuilder.git_archive(pins.ngspice, macbuilder.commit(pins.ngspice, until, fetch), "ngspice",
+                                    cache / MACOS_SOURCES / "git")
+    src, prefix, tc = unpack(source, work.resolve() / "src"), work.resolve() / "prefix", _toolchain()
+    env = {"CC": f"{tc}/clang -arch {arch}", "CXX": f"{tc}/clang++ -arch {arch}",
+           "MACOSX_DEPLOYMENT_TARGET": f"{macos[0]}.{macos[1]}"}
+    log = work / "ngspice.log"
+    for step in (["./autogen.sh"], ["./configure", *macbuilder.ngspice_configure(pins.ngspice_cmake, str(prefix))],
+                 ["make", f"-j{JOBS}"], ["make", "install"]):
+        _run(step, cwd=src, env=env, log=log)
+    return (prefix / "lib" / "libngspice.0.dylib").read_bytes()
+
+
 def ngspice_headers(official: Official, cache: Path, fetch: Fetch, work: Path) -> Path:
     """The pinned ngspice source's include dir (KiCad needs ngspice/sharedspice.h)."""
     pin = official.pins.ngspice
