@@ -7,6 +7,7 @@ import pytest
 
 from kicad_bundle import linux_build
 from kicad_bundle.elf import ARCHES
+from tiny_elf import make_elf
 
 DIGEST = "kicad/kicad@sha256:" + "ab" * 32
 
@@ -126,6 +127,9 @@ def test_dockerfile_builds_on_the_official_image_with_its_packages_held():
     assert hold < install
     for dev in ("libwxgtk3.2-dev", "libprotobuf-dev", "libgit2-dev", "libocct-foundation-dev", "libngspice0-dev"):
         assert dev in text
+    # KiCad 11's CMake stops without these: 11.0.0-rc1's "RHI shader tool glslangValidator not found".
+    for dep in ("glslang-tools", "spirv-tools", "libsqlite3-dev", "libjpeg62-turbo-dev"):
+        assert f" {dep}" in lines[install]
     # KiCad's own cmake options for the official image (kicad-docker Dockerfile.10.0-stable).
     for flag in ("-DKICAD_SCRIPTING_WXPYTHON=ON", "-DKICAD_USE_OCC=ON", "-DKICAD_SPICE=ON",
                  "-DKICAD_USE_CMAKE_FINDPROTOBUF=ON", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_INSTALL_PREFIX=/usr"):
@@ -134,6 +138,7 @@ def test_dockerfile_builds_on_the_official_image_with_its_packages_held():
             "s3d_plugin_vrml") in text
     for name in ("_cvpcb.kiface", "_pcbnew.kiface", "libs3d_plugin_oce.so"):  # copied out with the rest
         assert f"-name {name}" in text
+    assert "-name 'libki*.so*'" in text  # 11.0's libkicad_3d_import.so has no version in its name
 
 
 # KiCad's own files a build makes besides its libraries, and where the bundle has them.
@@ -182,10 +187,27 @@ def test_overlay_of_another_version_swaps_kicads_libraries_for_its_own(tmp_path)
     built.mkdir()
     for name in (*OWN, "libkicommon.so.10.0.7", "libkigal.so.10.0.7",
                  "libkiapi.so.10.0.7"):
-        (built / name).write_text("simee")
+        make_elf(built / name)
     replaced = linux_build.overlay(root, built)
     assert sorted(replaced) == ["lib/libkicommon.so.10.0.7", "lib/libkigal.so.10.0.7", *OWN_PLACED]
     assert sorted(p.name for p in (root / "lib").glob("libki*")) == ["libkicommon.so.10.0.7", "libkigal.so.10.0.7"]
+
+
+def test_overlay_of_another_version_adds_the_libraries_only_that_version_has(tmp_path):
+    # 11.0.0-rc1 on the 10.0.9 image: its libkicommon loads a new libkimdwproto, its 3D plugins a new libkicad_3d_import
+    root, built = tmp_path / "bundle", tmp_path / "built"
+    _bundle(root, ["libkicommon.so.10.0.9", "libkicad_3dsg.so.2.0"])
+    needs = {"kicad-cli": ("libkicommon.so.11.0.0", "libwx.so.0", "libc.so.6"),
+             "libs3d_plugin_oce.so": ("libkicad_3d_import.so", "libkicad_3dsg.so.2.0"),
+             "libkicommon.so.11.0.0": ("libkimdwproto.so.11.0.0",)}
+    for name in (*OWN, "libkicommon.so.11.0.0", "libkicad_3dsg.so.2.0", "libkimdwproto.so.11.0.0",
+                 "libkicad_3d_import.so", "libkiunused.so.11.0.0"):
+        make_elf(built / name, needed=needs.get(name, ()))
+    replaced = linux_build.overlay(root, built)
+    assert sorted(replaced) == ["lib/libkicad_3d_import.so", "lib/libkicad_3dsg.so.2.0", "lib/libkicommon.so.11.0.0",
+                                "lib/libkimdwproto.so.11.0.0", *OWN_PLACED]
+    for rel in replaced:
+        assert (root / rel).read_bytes() == (built / Path(rel).name).read_bytes()
 
 
 def test_source_versions_must_match_the_image():

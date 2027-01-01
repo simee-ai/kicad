@@ -19,13 +19,15 @@ import re
 import shutil
 import subprocess
 from datetime import datetime, timezone
+from fnmatch import fnmatch
 from pathlib import Path
 
-from kicad_bundle import bundle, debian
+from kicad_bundle import bundle, debian, elf
 from kicad_bundle.bundle import KIFACES, PLUGINS_3D
 from kicad_bundle.elf import ARCHES, Arch
 
-# kicad-docker's build dependencies, less what only its QA run or library installs need.
+# kicad-docker's build dependencies, less what only its QA run or library installs need, and what KiCad 11's CMake
+# requires besides: glslangValidator, spirv-opt and spirv-val (it compiles its shaders), SQLite and libjpeg.
 BUILD_DEPS = (
     "build-essential cmake ninja-build pkg-config gettext swig protobuf-compiler libbz2-dev libcairo2-dev "
     "libglu1-mesa-dev libgl1-mesa-dev libglew-dev libx11-dev libwxgtk3.2-dev libwxgtk-webview3.2-dev "
@@ -33,7 +35,7 @@ BUILD_DEPS = (
     "libgtk-3-dev libngspice0-dev ngspice-dev libocct-modeling-algorithms-dev libocct-modeling-data-dev "
     "libocct-data-exchange-dev libocct-visualization-dev libocct-foundation-dev libocct-ocaf-dev "
     "unixodbc-dev zlib1g-dev shared-mime-info libgit2-dev libsecret-1-dev libnng-dev libprotobuf-dev "
-    "libzstd-dev libspnav-dev libpoppler-glib-dev"
+    "libzstd-dev libspnav-dev libpoppler-glib-dev glslang-tools spirv-tools libsqlite3-dev libjpeg62-turbo-dev"
 )
 # kicad-docker's cmake options (KICAD_BUILD_I18N only adds translations, which the bundle leaves out).
 CMAKE_FLAGS = ("-G Ninja -DCMAKE_BUILD_TYPE=Release -DKICAD_SCRIPTING_WXPYTHON=ON -DKICAD_USE_OCC=ON "
@@ -112,7 +114,7 @@ RUN mkdir -p /src/kicad/build && tar -xzf /src/kicad-src.tar.gz -C /src/kicad --
 WORKDIR /src/kicad/build
 RUN cmake {CMAKE_FLAGS} .. && ninja {NINJA_TARGETS}
 RUN mkdir /out && \\
-    find . \\( {" -o ".join(f"-name {b}" for b in (*BINARIES, *PLUGINS))} -o -name '{KICAD_LIBS}.so.*' \\) -type f -exec cp {{}} /out/ \\; && \\
+    find . \\( {" -o ".join(f"-name {b}" for b in (*BINARIES, *PLUGINS))} -o -name '{KICAD_LIBS}.so*' \\) -type f -exec cp {{}} /out/ \\; && \\
     strip --strip-unneeded /out/* && \\
     dpkg-query -W -f '${{Package}}\\t${{source:Package}}\\t${{source:Version}}\\n' > /out/{SOURCES}
 """
@@ -133,20 +135,37 @@ def _unversioned(name: str) -> str:
     return name.split(".so", 1)[0]
 
 
+def _own_libs(names: set[str], built: Path) -> set[str]:
+    """The KiCad libraries in built that its files of these names load, directly or through each other."""
+    found, todo = set(), [n for n in names if (built / n).is_file()]
+    while todo:
+        for lib in elf.deps(built / todo.pop()):
+            if lib not in found and fnmatch(lib, KICAD_LIBS) and (built / lib).is_file():
+                found.add(lib)
+                todo.append(lib)
+    return found
+
+
 def overlay(root: Path, built: Path) -> list[str]:
     """Replace the bundle's KiCad files (libexec/<binary>, the 3D plugins, lib/libki*) with those in built; returns the
     replaced paths. Refuses to leave any official KiCad file in place. A build of another version than the
     image's (a release-candidate rehearsal) names KiCad's libraries by its own version
-    (libkicommon.so.10.0.7 for libkicommon.so.10.0.6): those replace the image's."""
+    (libkicommon.so.10.0.7 for libkicommon.so.10.0.6): those replace the image's, and the libraries its
+    files load that the image's version didn't have (11.0's libkimdwproto and libkicad_3d_import) are added."""
     by_stem = {_unversioned(p.name): p.name for p in built.glob(f"{KICAD_LIBS}.so*")}
     targets = [*(f"libexec/{b}" for b in BINARIES), *(f"{PLUGINS_DIR}/{p}" for p in PLUGINS)]
+    another_version = False
     for official in sorted((root / "lib").glob(KICAD_LIBS)):
         if official.is_symlink():
             continue
         new = by_stem.get(_unversioned(official.name), official.name)
         if new != official.name and (built / new).is_file():
             official.unlink()
+            another_version = True
         targets.append(f"lib/{new}")
+    if another_version:
+        placed = {Path(t).name for t in targets}
+        targets += [f"lib/{lib}" for lib in sorted(_own_libs(placed, built) - placed)]
     return bundle.overlay(root, targets, built)
 
 

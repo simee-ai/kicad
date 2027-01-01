@@ -21,9 +21,11 @@ from kicad_bundle.fetch import Fetch
 from kicad_bundle.homebrew import Bottle
 
 # Not in the bundle, but KiCad's CMake requires them: formula -> the official app's files from its bottle
-# (matched by UUID like the bundled libraries), or None for a header-only formula (its bottle at the release).
+# (matched by UUID like the bundled libraries), or None for one that leaves nothing in the app (its bottle at the
+# release): glm is header-only, and KiCad 11 compiles its shaders with the tools of the others (glslangValidator,
+# which loads spirv-tools' libraries; spirv-opt and spirv-val; spirv-cross).
 # (opencascade, which it needs too, is in the bundle: pcbnew links it.)
-BUILD_ONLY = {"glm": None}
+BUILD_ONLY = {"glm": None, "glslang": None, "spirv-tools": None, "spirv-cross": None}
 JOBS = os.cpu_count() or 4
 HOST_PREFIXES = ("/opt/homebrew/", "/usr/local/")  # Homebrew's: a build must use none of it
 

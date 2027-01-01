@@ -84,3 +84,9 @@ def test_a_file_that_isnt_there_is_not_asked_for_again(monkeypatch):
     with pytest.raises(urllib.error.HTTPError):
         fetch.fetch_url("https://example.org/a")
     assert asked == ["https://example.org/a"]
+
+
+def test_github_is_not_asked_for_its_json_media_type():
+    """It answers application/vnd.github+json minified, and */* (what vcpkg sends) indented: only the latter has
+    the SHA512 vcpkg's pcre2 port gives for its download from the API."""
+    assert fetch.request("https://api.github.com/repos/a/b/contents/c").get_header("Accept") == "*/*"

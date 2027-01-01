@@ -53,7 +53,7 @@ def kicad(tmp_path, monkeypatch):
     for name, data in binaries.items():
         (root / "bin" / name).write_bytes(data)
     return {"root": root, "files": sorted((root / "bin").iterdir()), "fetch": served.__getitem__,
-            "versions": versions, "cache": tmp_path / "cache"}
+            "versions": versions, "cache": tmp_path / "cache", "ports": ports, "served": served}
 
 
 def _collect(kicad, files=None):
@@ -74,6 +74,23 @@ def test_collect_maps_every_dll_to_its_vcpkg_port_and_fetches_its_sources(kicad)
         ("bin/zlib1.dll", "zlib 1.3.1#0", "vcpkg port, github.com/microsoft/vcpkg 01e159b519 (tree 3f05e04b9a)")]
     assert third.licences == {"libgit2": {"COPYING": b"GPL-2 + linking exception"}, "zlib": {"LICENSE": b"zlib"}}
     assert third.microsoft == [("bin/vcruntime140.dll", "14.44.35211.0")]
+
+
+def test_collect_reads_a_download_that_names_the_next_one(kicad, tmp_path):
+    # vcpkg's pcre2 takes its sljit submodule's commit from GitHub's API (11.0.0-rc1's Windows build stopped there)
+    record, sljit = b'{\n  "sha": "de0259c7"\n}\n', _source(tmp_path, "sljit.tar.gz", {"sljit-1/LICENSE": b"BSD"})
+    kicad["served"] |= {"https://api.github.com/x": record,
+                        "https://github.com/zherczeg/sljit/archive/de0259c7.tar.gz": sljit}
+    kicad["ports"]["zlib"].files["portfile.cmake"] += f'''
+vcpkg_download_distfile(link URLS https://api.github.com/x FILENAME link.json SHA512 {hashlib.sha512(record).hexdigest()})
+file(READ "${{link}}" contents)
+string(JSON ref GET "${{contents}}" sha)
+vcpkg_from_github(OUT_SOURCE_PATH SLJIT REPO zherczeg/sljit REF "${{ref}}" SHA512 {hashlib.sha512(sljit).hexdigest()})
+'''.encode()
+    zlib = _collect(kicad).components[1]
+    assert [name for name, _ in zlib.sources] == ["madler-zlib-v1.3.1.tar.gz", "link.json",
+                                                  "zherczeg-sljit-de0259c7.tar.gz", "port/portfile.cmake"]
+    assert dict(zlib.sources)["zherczeg-sljit-de0259c7.tar.gz"].read_bytes() == sljit
 
 
 def test_collect_fails_on_a_dll_of_unknown_provenance(kicad):

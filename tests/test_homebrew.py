@@ -123,6 +123,8 @@ def test_formula_maps_bundled_library_names_to_homebrew_formulae():
     assert homebrew.formula("libTKDESTEP.7.9.3.dylib") == "opencascade"
     assert homebrew.formula("libtbb.12.19.dylib") == "tbb"
     assert homebrew.formula("libtbbmalloc.2.19.dylib") == "tbb"
+    assert homebrew.formula("libsqlite3.0.dylib") == homebrew.formula("libsqlite3.dylib") == "sqlite"  # KiCad 11's
+    assert homebrew.formula("libjpeg.8.3.2.dylib") == "jpeg-turbo"  # KiCad 11's libwmf
     assert homebrew.formula("libkicommon.10.0.6.dylib") is None
 
 

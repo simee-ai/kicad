@@ -16,7 +16,8 @@ LICENCE = re.compile(r"(licen[cs]e|copying|copyright|notice|ftl|l?gpl|mpl|patent
 CREDITS = {
     "freetype": "Portions of this software are copyright © {year} The FreeType Project (https://freetype.org). "
                 "All rights reserved.",
-    "libjpeg-turbo": "This software is based in part on the work of the Independent JPEG Group.",
+    "jpeg-turbo": "This software is based in part on the work of the Independent JPEG Group.",  # Homebrew's name
+    "libjpeg-turbo": "This software is based in part on the work of the Independent JPEG Group.",  # vcpkg's
     "wxWidgets": "This software is based in part on the work of the Independent JPEG Group (wxWidgets' built-in "
                  "libjpeg).",
 }

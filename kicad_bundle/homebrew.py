@@ -43,6 +43,7 @@ FORMULAE = [(re.compile(pattern), formula) for pattern, formula in (
     (r"libharfbuzz\..+", "harfbuzz"),
     (r"libicu(?:data|i18n|uc)\.(\d+)\..+", r"icu4c@\1"),
     (r"libintl\..+", "gettext"),
+    (r"libjpeg\..+", "jpeg-turbo"),
     (r"libllhttp\..+", "llhttp"),
     (r"libltdl\..+", "libtool"),
     (r"libnng\..+", "nng"),
@@ -51,6 +52,7 @@ FORMULAE = [(re.compile(pattern), formula) for pattern, formula in (
     (r"libpixman-1\..+", "pixman"),
     (r"libpng16\..+", "libpng"),
     (r"lib(?:protobuf|utf8_validity)\..+", "protobuf"),
+    (r"libsqlite3\..+", "sqlite"),
     (r"libssh2\..+", "libssh2"),
     (r"libtbb(?:malloc)?\..+", "tbb"),
     (r"libTK\w+\..+", "opencascade"),
@@ -163,7 +165,7 @@ def archive(bottle: Bottle, cache: Path, fetch: Fetch) -> Path:
 
 def bottle_at(name: str, tag: str, until: str, cache: Path, fetch: Fetch) -> Bottle:
     """The newest bottle of formula name for tag (or for every platform: `all`) before until, for a
-    formula KiCad only builds against (header-only, so no bundled file names its bottle)."""
+    formula KiCad only builds with (headers or tools, so no bundled file names its bottle)."""
     for commit, rb in _history(name, until, fetch):
         shas = bottle_shas(rb)
         if sha := shas.get(tag) or shas.get("all"):

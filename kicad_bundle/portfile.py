@@ -1,12 +1,16 @@
 """The source downloads a vcpkg portfile makes, read without running it: just enough CMake (set, list,
-string and the vcpkg fetch helpers) to resolve their URLs, file names, SHA512s and patches.
+string, file(READ) of a download and the vcpkg fetch helpers) to resolve their URLs, file names, SHA512s and patches.
 
 Control flow is ignored, so a download behind an if() is listed whatever the condition: the sources
-of a port are then a superset of what the build used, never less. Every download is checked against
+of a port are then a superset of what the build used, never less. The one exception is what a portfile does
+only for `vcpkg install --head` (VCPKG_USE_HEAD_VERSION): KiCad's builds, in manifest mode, never do, and
+those downloads have no SHA512. Every download is checked against
 the SHA512 in the portfile, so a URL resolved wrongly fails rather than shipping the wrong source."""
 
+import json
 import re
 from dataclasses import dataclass
+from typing import Callable
 
 GITHUB = "https://github.com"
 SOURCEFORGE = "https://sourceforge.net/projects"
@@ -135,14 +139,34 @@ def _from_forge(name: str, values: list[str]) -> Download:
                     main=a.get("OUT_SOURCE_PATH") == "SOURCE_PATH")
 
 
+_DOWNLOADED = re.compile(f"{UNKNOWN}download:(\\d+){UNKNOWN}")  # the path of a file it downloaded
 FORGES = ("vcpkg_from_github", "vcpkg_from_gitlab", "vcpkg_from_sourceforge")
 
 
-def downloads(portfile: str, version: str) -> list[Download]:
-    """The source downloads of a portfile, for the port version given, in the order it makes them."""
-    scope, found, nested = _Scope(version), [], 0
+def _skips(lower: str, args: list[tuple[str, bool]], branches: list[bool | None]) -> bool:
+    """Whether a command is in a branch only a --head build runs. branches: for each if() it is in, whether
+    the current branch is such a one, or None for an if() on anything else."""
+    words = [a for a, _ in args]
+    if lower == "if":
+        branches.append({("VCPKG_USE_HEAD_VERSION",): True,
+                         ("NOT", "VCPKG_USE_HEAD_VERSION"): False}.get(tuple(words)))
+    elif lower == "else" and branches and branches[-1] is not None:
+        branches[-1] = not branches[-1]
+    elif lower == "elseif" and branches and branches[-1] is not None:
+        branches[-1] = None if branches[-1] else True  # without --head: any of what follows, or none of it
+    elif lower == "endif" and branches:
+        branches.pop()
+    return any(branches)
+
+
+def downloads(portfile: str, version: str, read: Callable[[Download], bytes] | None = None) -> list[Download]:
+    """The source downloads of a portfile, for the port version given, in the order it makes them. read: fetches
+    one, for a portfile that takes what it downloads next from it (pcre2's names the commit of its submodule)."""
+    scope, found, nested, branches = _Scope(version), [], 0, []
     for name, args in commands(portfile):
         lower = name.lower()
+        if _skips(lower, args, branches):
+            continue
         if lower in ("function", "macro"):
             nested += 1
         elif lower in ("endfunction", "endmacro"):
@@ -162,6 +186,12 @@ def downloads(portfile: str, version: str) -> list[Download]:
             scope.vars[values[1]] = ";".join(new)
         elif lower == "string" and values:
             _string(scope, values)
+        elif lower == "file" and len(values) == 3 and values[0] == "READ":
+            m = _DOWNLOADED.fullmatch(values[1])
+            if m and read:
+                scope.vars[values[2]] = read(found[int(m.group(1))]).decode()
+            else:
+                scope.vars.pop(values[2], None)
         elif lower in FORGES:
             found.append(_from_forge(lower, values))
         elif lower == "vcpkg_download_distfile":
@@ -172,7 +202,7 @@ def downloads(portfile: str, version: str) -> list[Download]:
         elif lower in ("vcpkg_extract_source_archive", "vcpkg_extract_source_archive_ex"):
             a = _keywords(values, {"OUT_SOURCE_PATH", "ARCHIVE", "SOURCE_BASE", "BASE_DIRECTORY",
                                    "WORKING_DIRECTORY", "REF"}, {"PATCHES"})
-            if m := re.fullmatch(f"{UNKNOWN}download:(\\d+){UNKNOWN}", a.get("ARCHIVE", "")):
+            if m := _DOWNLOADED.fullmatch(a.get("ARCHIVE", "")):
                 i = int(m.group(1))
                 out = a.get("OUT_SOURCE_PATH") or (values[0] if values[0] != "ARCHIVE" else "")
                 d = found[i]
@@ -196,5 +226,13 @@ def _string(scope: _Scope, values: list[str]) -> None:
         elif len(values) >= 6:
             pattern, repl, out, text = values[2], values[3], values[4], "".join(values[5:])
             scope.vars[out] = re.sub(pattern, repl, text)
+    elif mode == "JSON" and len(values) >= 5 and values[2] == "GET":
+        if UNKNOWN in values[3]:
+            scope.vars.pop(values[1], None)
+            return
+        item = json.loads(values[3])
+        for key in values[4:]:
+            item = item[int(key)] if isinstance(item, list) else item[key]
+        scope.vars[values[1]] = item if isinstance(item, str) else json.dumps(item)
     elif mode in ("TOLOWER", "TOUPPER") and len(values) == 3:
         scope.vars[values[2]] = values[1].lower() if mode == "TOLOWER" else values[1].upper()
