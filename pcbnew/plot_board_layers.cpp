@@ -1396,8 +1396,18 @@ static void initializePlotter( PLOTTER* aPlotter, const BOARD* aBoard, const PCB
     // For SVG fit-to-board plots the page is the board bounding box and the origin is at
     // (0,0), so the SVG viewBox must be that bounding box (it can extend to negative
     // coordinates relative to the origin, and the origin doesn't need to be on the page).
+    // That is the box PCB_PLOTTER::Plot() sizes the page to: the board outline's, if it has one, so neither the
+    // line width of Edge.Cuts nor items outside the board count.
     if( aPlotParams->GetFormat() == PLOT_FORMAT::SVG && aPlotParams->GetSvgFitPagetoBoard() )
-        aPlotter->SetPlotBBox( bbox );
+    {
+        SHAPE_POLY_SET outlines;
+
+        // Not const only because it builds the outline from the board's items; it changes none of them
+        if( const_cast<BOARD*>( aBoard )->GetBoardPolygonOutlines( outlines, false ) && outlines.OutlineCount() > 0 )
+            aPlotter->SetPlotBBox( outlines.BBox() );
+        else
+            aPlotter->SetPlotBBox( bbox );
+    }
 
     // Has meaning only for gerber plotter. Must be called only after SetViewport
     aPlotter->SetGerberCoordinatesFormat( aPlotParams->GetGerberPrecision() );
