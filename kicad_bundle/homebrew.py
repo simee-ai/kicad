@@ -295,7 +295,8 @@ def _by_links(name: str, tag: str, libs: dict[str, Slice], until: str, cache: Pa
     commit, tags' first) have files of the same names, own versions and linked libraries. The formula
     revisions of one version share its source but may link different libraries (libgit2 1.9.7:
     Security.framework, then openssl@3, then openssl@4), so the walk goes on to the first bottle of an
-    older version that doesn't match, and more than one keg version matching is refused."""
+    older version that doesn't match. Every version of jpeg-turbo matches (its library's own version never
+    changes), so of several it is the one whose version the libraries' text states; more than one left is refused."""
     want = {file: _linked(s) for file, s in libs.items()}
 
     def accept(info: Path) -> bool:
@@ -309,6 +310,9 @@ def _by_links(name: str, tag: str, libs: dict[str, Slice], until: str, cache: Pa
         return any(base((i / "version").read_text()) not in {base(b.version) for b in found} for i in rejected)
 
     found, standins = _walk(name, until, cache, fetch, lambda rb, shas: tags(rb, shas)[:1], accept, enough)
+    if len({b.version for b in found}) > 1:
+        stated = frozenset().union(*(s.stated for s in libs.values()))
+        found = [b for b in found if base(b.version) in stated] or found
     kegs = sorted({b.version for b in found})
     if len(kegs) == 1:
         return replace(found[0], built_for=tag)

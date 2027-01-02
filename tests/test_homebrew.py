@@ -5,6 +5,7 @@ import json
 import re
 import tarfile
 import urllib.error
+from dataclasses import replace
 from urllib.parse import urlparse
 
 import pytest
@@ -280,6 +281,26 @@ def test_a_keg_built_from_source_that_names_no_keg_and_matches_two_revisions_fai
     web = _revisions(links_1=OPENSSL4)  # _1 and _2 link the same: nothing in the image tells them apart
     with pytest.raises(RuntimeError, match=r"glib .*sequoia.* builds of glib \['2\.88\.3_1', '2\.88\.3_2'\]"):
         homebrew.match("glib", "x86_64", _libgit2_like(OPENSSL4), "2026-08-29T15:43:28Z", tmp_path, web)
+
+
+@pytest.mark.parametrize("stated, keg", [({"2.88.2", "1.0"}, "2.88.2"), ({"2.88.1"}, "2.88.1"), ({"1.0"}, None), ((), None)])
+def test_a_keg_built_from_source_that_matches_several_versions_is_the_one_its_text_states(tmp_path, stated, keg):
+    # 11.0.0-rc1's Intel libjpeg.8.3.2.dylib: every jpeg-turbo from 3.0.0 to 3.2.1 has its own version and links
+    web = _revisions()
+    for old, new in (("2.88.2", "8802.0.0"), ("2.88.1", "8801.0.0")):
+        blob = _bottle(old, "00000000-0000-0000-0000-000000000000", rb=f"formula {old}\n", links=SECURE_TRANSPORT,
+                       dylib_version="8803.0.0")
+        sha = hashlib.sha256(blob).hexdigest()
+        was = next(s for s, b in web.blobs.items() if f"glib/{old}/" in _members(b))
+        web.blobs[sha] = blob
+        web.rb = {c: rb.replace(was, sha) for c, rb in web.rb.items()}
+    libs = {f: replace(s, stated=frozenset(stated)) for f, s in _libgit2_like(SECURE_TRANSPORT).items()}
+    if keg:
+        bottle = homebrew.match("glib", "x86_64", libs, "2026-08-29T15:43:28Z", tmp_path, web)
+        assert (bottle.version, bottle.built_for) == (keg, "sequoia")
+    else:
+        with pytest.raises(RuntimeError, match=r"builds of glib \['2\.88\.1', '2\.88\.2', '2\.88\.3'\]"):
+            homebrew.match("glib", "x86_64", libs, "2026-08-29T15:43:28Z", tmp_path, web)
 
 
 def test_a_keg_built_from_source_that_names_no_keg_and_matches_no_revision_fails(tmp_path):
