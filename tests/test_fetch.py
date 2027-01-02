@@ -86,7 +86,10 @@ def test_a_file_that_isnt_there_is_not_asked_for_again(monkeypatch):
     assert asked == ["https://example.org/a"]
 
 
-def test_github_is_not_asked_for_its_json_media_type():
-    """It answers application/vnd.github+json minified, and */* (what vcpkg sends) indented: only the latter has
+def test_requests_name_curl_as_their_client(monkeypatch):
+    """With a token, GitHub's API answers curl in indented JSON and any other client in minified: only the former has
     the SHA512 vcpkg's pcre2 port gives for its download from the API."""
-    assert fetch.request("https://api.github.com/repos/a/b/contents/c").get_header("Accept") == "*/*"
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    req = fetch.request("https://api.github.com/repos/a/b/contents/c")
+    assert req.get_header("User-agent").startswith("curl/")
+    assert req.get_header("Authorization") == "Bearer t"

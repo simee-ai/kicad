@@ -21,10 +21,10 @@ SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
 
 def request(url: str) -> urllib.request.Request:
     """A GET for url with the credentials its host takes: GITHUB_TOKEN for GitHub's API (60 requests
-    an hour without one), the anonymous token for Homebrew's bottles on ghcr.io. It accepts anything, as curl
-    and vcpkg do: asked for application/vnd.github+json, GitHub's API answers in minified JSON, which doesn't
-    have the SHA512 a vcpkg port gives for such an answer (pcre2's)."""
-    req = urllib.request.Request(url, headers={"Accept": "*/*"})
+    an hour without one), the anonymous token for Homebrew's bottles on ghcr.io. It names curl as its client:
+    with a token, GitHub's API answers every other one in minified JSON, which doesn't have the SHA512 a vcpkg
+    port gives for such an answer (pcre2's)."""
+    req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "curl/8"})
     if url.startswith("https://api.github.com/") and (token := os.environ.get("GITHUB_TOKEN")):
         req.add_header("Authorization", f"Bearer {token}")
     elif url.startswith("https://ghcr.io/"):

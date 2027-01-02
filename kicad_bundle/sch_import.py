@@ -239,11 +239,13 @@ def imported(cli: list[str], fixture: Fixture, layout: str = "apart") -> tuple[d
 
 
 def check(cli: list[str], fixture: Fixture) -> None:
-    """Raise unless KiCad's import of `fixture`, in every layout, has exactly the expected components
+    """Raise unless KiCad's import of `fixture`, in every layout, has exactly the expected components (but for the
+    drawing's title block, which a source may hold as a part, named by fixture.json: KiCad 10 lists it, 11 doesn't)
     and nets, writes nothing but KiCad files next to its output and nothing beside its source."""
     problems = []
     for layout in LAYOUTS:
         components, nets, stray = imported(cli, fixture, layout)
+        components = {ref: value for ref, value in components.items() if ref != fixture.meta.get("title_block")}
         if stray:
             problems.append(f"{layout}: stray files: {stray}")
         if components != fixture.components:

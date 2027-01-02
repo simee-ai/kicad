@@ -1,6 +1,10 @@
+import sys
+
 import pytest
 
-from kicad_bundle.macos_build import dyld_name, missing_imports, parse_dyld_info, relink_plan, stale_build, targets, top_dir
+from kicad_bundle import macos_build
+from kicad_bundle.macos_build import (dyld_name, missing_imports, ngspice_library, parse_dyld_info, python_args, relink_plan, stale_build,
+                                      targets, top_dir)
 
 IMPORTS = """/x/libkiapi.10.0.6.dylib [arm64]:
     -imports:
@@ -97,3 +101,29 @@ def test_a_build_dir_configured_for_another_source_tree_is_stale(tmp_path):
     (build / "CMakeCache.txt").write_text(f"CMAKE_HOME_DIRECTORY:INTERNAL={tmp_path / 'old'}\n")
     assert stale_build(build, tmp_path / "src")
     assert not stale_build(build, tmp_path / "old")
+
+
+def test_kicad_is_built_with_the_apps_own_python(tmp_path, monkeypatch):
+    monkeypatch.setattr(macos_build.shutil, "which", lambda name: f"/bin/{name}")
+    versions = tmp_path / "Frameworks/Python.framework/Versions"
+    for name in ("3.9", "Current"):
+        (versions / name).mkdir(parents=True)
+    args = python_args(tmp_path)
+    assert f"-DPYTHON_EXECUTABLE={versions}/3.9/bin/python3.9" in args
+    assert {"-DSWIG_EXECUTABLE=/bin/swig", "-DKICAD_SCRIPTING_WXPYTHON=ON"} < set(args)
+
+
+def test_an_app_without_python_is_built_with_the_packagers_own(tmp_path, monkeypatch):
+    # KiCad 11 dropped its Python scripting: its CMake only runs scripts with the interpreter, and needs no SWIG
+    monkeypatch.setattr(macos_build.shutil, "which", lambda name: None)
+    assert python_args(tmp_path) == [f"-DPYTHON_EXECUTABLE={sys.executable}"]
+
+
+@pytest.mark.parametrize("place", ["PlugIns/sim", "Frameworks"])  # KiCad 10's and 11's
+def test_ngspice_is_found_where_the_app_has_it(tmp_path, place):
+    with pytest.raises(RuntimeError, match="ngspice"):
+        ngspice_library(tmp_path)
+    lib = tmp_path / place / "libngspice.0.dylib"
+    lib.parent.mkdir(parents=True)
+    lib.touch()
+    assert ngspice_library(tmp_path) == lib

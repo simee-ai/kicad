@@ -65,7 +65,7 @@ def test_pins_come_from_the_builders_release_branch_as_it_was_at_the_release():
                 return text.encode()
         raise AssertionError(url)
 
-    assert macbuilder.pins("10.0.6", "2026-08-29T15:43:28Z", fetch) == Pins(
+    assert macbuilder.pins("10.0.6", "2026-08-29T15:43:28Z", fetch, "3.2") == Pins(
         "kmb1", GitSource("https://gitlab.com/kicad/code/wxWidgets.git", "kicad/macos-wx-3.2"),
         GitSource("https://git.code.sf.net/p/ngspice/ngspice", "ngspice-45.2"), "3.9.13", WX_CMAKE,
         NGSPICE_CMAKE)
@@ -89,7 +89,73 @@ def test_a_release_candidate_from_before_its_release_branch_takes_the_pins_from_
                 return text.encode()
         raise AssertionError(url)
 
-    assert macbuilder.pins("11.0.0-rc1", "2027-02-12T22:27:56Z", fetch).builder == "kmb-master"
+    assert macbuilder.pins("11.0.0-rc1", "2027-02-12T22:27:56Z", fetch, "3.2").builder == "kmb-master"
+
+
+# kicad-mac-builder's wx.cmake from December 2026 (KiCad 11): it builds the wxWidgets series it is told to, 3.4 for
+# 11.0.0-rc1 whatever its default
+WX_SERIES = """if( KICAD_CMAKE_BUILD_TYPE STREQUAL "Release" )
+    set(wxwidgets_MAKE_ARGS "BUILD=debug")
+endif()
+set( WX_VERSION "3.2" CACHE STRING "wxWidgets release series to build against" )
+set_property( CACHE WX_VERSION PROPERTY STRINGS "3.2" "3.4" )
+
+if( WX_VERSION STREQUAL "3.2" )
+    set( wxwidgets_VERSION_ARGS --enable-unicode --disable-stl )
+elseif( WX_VERSION STREQUAL "3.4" )
+    # 3.4 also prefers a system NanoSVG
+    set( wxwidgets_VERSION_ARGS --with-nanosvg=builtin )
+endif()
+
+ExternalProject_Add(
+    wxwidgets
+    GIT_REPOSITORY https://gitlab.com/kicad/code/wxWidgets.git
+    GIT_TAG kicad/macos-wx-${WX_VERSION}
+    CONFIGURE_COMMAND   CC=clang ./configure
+                        --prefix=${wxwidgets_INSTALL_DIR}
+                        --with-opengl
+                        ${wxwidgets_VERSION_ARGS}
+    UPDATE_COMMAND ""
+ )
+"""
+
+
+@pytest.mark.parametrize("series, options", [("3.2", ["--enable-unicode", "--disable-stl"]),
+                                             ("3.4", ["--with-nanosvg=builtin"])])
+def test_pins_of_a_builder_without_python_that_is_told_the_wxwidgets_series(series, options):
+    files = {"wx.cmake": WX_SERIES, "ngspice.cmake": NGSPICE_CMAKE, "CMakeLists.txt": "project( KiCadMacBuilder )\n"}
+    history = branch("kicad/packaging/kicad-mac-builder", "11.0", [("kmb", "2026-12-15T10:00:00.000Z")])
+
+    def fetch(url: str) -> bytes:
+        return history[url] if url in history else files[url.split("%2F")[-1].split("/raw")[0]].encode()
+
+    pins = macbuilder.pins("11.0.0-rc1", "2026-12-16T02:05:18Z", fetch, series)
+    assert pins.python == ""
+    assert pins.wxwidgets.ref == f"kicad/macos-wx-{series}"
+    assert macbuilder.wx_build(pins.wx_cmake, "13.0", "/w/wx").configure == ["--prefix=/w/wx", "--with-opengl", *options]
+
+
+def test_pins_refuse_a_wxwidgets_series_the_builder_does_not_know():
+    with pytest.raises(RuntimeError, match="3.9"):
+        macbuilder._wx_expanded(WX_SERIES, "3.9")
+
+
+def test_wx_series_is_the_one_in_the_apps_library_names(tmp_path):
+    libs = tmp_path / "Frameworks"
+    libs.mkdir()
+    with pytest.raises(RuntimeError, match="wxWidgets"):
+        macbuilder.wx_series(tmp_path)
+    for name in ("libwx_osx_cocoau-3.4.0.dylib", "libwx_osx_cocoau_gl-3.4.0.0.0.dylib", "libzstd.1.5.7.dylib"):
+        (libs / name).touch()
+    assert macbuilder.wx_series(tmp_path) == "3.4"
+    (libs / "libwx_osx_cocoau-3.2.dylib.1").touch()
+    with pytest.raises(RuntimeError, match="3.2.*3.4"):
+        macbuilder.wx_series(tmp_path)
+
+
+def test_wx_build_refuses_a_variable_it_does_not_know():
+    with pytest.raises(RuntimeError, match="wxwidgets_VERSION_ARGS"):
+        macbuilder.wx_build(WX_SERIES, "13.0", "/w/wx")
 
 
 def test_commit_of_a_tag_is_exact_and_of_a_gitlab_branch_is_its_head_at_the_release():

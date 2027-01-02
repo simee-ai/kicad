@@ -1,3 +1,4 @@
+import contextlib
 import importlib.util
 import json
 import os
@@ -97,6 +98,14 @@ def test_check_rejects_an_import_that_leaves_stray_files(monkeypatch):
     monkeypatch.setattr(sch_import, "imported", lambda cli, f, layout: (f.components, f.nets, [".kicad_sch"]))
     with pytest.raises(RuntimeError, match=r"stray files.*\.kicad_sch"):
         sch_import.check(["kicad-cli"], fixture)
+
+
+def test_check_takes_an_import_with_or_without_the_title_block_the_source_holds_as_a_part(monkeypatch):
+    fixture = next(f for f in FIXTURES if "title_block" in f.meta)
+    for extra, fits in (({"NO": "Main module"}, True), ({}, True), ({"X9": "Main module"}, False)):
+        monkeypatch.setattr(sch_import, "imported", lambda cli, f, layout: (f.components | extra, f.nets, []))
+        with contextlib.nullcontext() if fits else pytest.raises(RuntimeError, match="components differ"):
+            sch_import.check(["kicad-cli"], fixture)
 
 
 def test_layouts_nest_the_output_in_the_source_folder_and_the_other_way_round():

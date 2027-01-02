@@ -1,5 +1,5 @@
 """What KiCad's macOS builder (kicad-mac-builder) builds itself rather than taking from Homebrew:
-KiCad's wxWidgets fork, ngspice, and the relocatable python.org Python. Their versions are pinned on
+KiCad's wxWidgets fork, ngspice, and (until KiCad 11, which has none) the relocatable python.org Python. Their versions are pinned on
 the builder's release branch (10.0 for KiCad 10.0.x), read as it was when KiCad published the release, or
 on master for a release candidate from before that branch existed (10.0 was cut after 10.0.0-rc1);
 a pin naming a branch rather than a tag or commit resolves to that branch's head at the same moment."""
@@ -30,7 +30,7 @@ class Pins:
     builder: str  # the kicad-mac-builder commit read
     wxwidgets: GitSource
     ngspice: GitSource
-    python: str  # python.org version
+    python: str  # python.org version, or "" for an app without Python (KiCad 11's)
     wx_cmake: str = ""  # its wx.cmake, which says how it configures and builds wxWidgets
     ngspice_cmake: str = ""  # its ngspice.cmake, the same for ngspice
 
@@ -51,20 +51,41 @@ def external_projects(cmake: str) -> dict[str, GitSource]:
     return found
 
 
-def pins(version: str, until: str, fetch: Fetch) -> Pins:
+def wx_series(contents: Path) -> str:
+    """The wxWidgets series (3.4) an app's Contents ships: kicad-mac-builder builds the one it is told to."""
+    found = {m.group(1) for f in (contents / "Frameworks").glob("libwx_*") if (m := re.search(r"-(\d+\.\d+)\.", f.name))}
+    if len(found) != 1:
+        raise RuntimeError(f"expected the app's wxWidgets libraries to be of one series, found {sorted(found)}")
+    return found.pop()
+
+
+def _wx_expanded(cmake: str, series: str) -> str:
+    """wx.cmake with its references to the series it is told to build, and to the configure options that one takes,
+    filled in (a builder from before KiCad 11 has neither: it knows one series)."""
+    if "${WX_VERSION}" not in cmake:
+        return cmake
+    options = re.search(rf'WX_VERSION\s+STREQUAL\s+"{re.escape(series)}"\s*\)(?:\s*#.*\n)*'
+                        r'\s*set\(\s*wxwidgets_VERSION_ARGS\s+([^)]*)\)', cmake)
+    if not options:
+        raise RuntimeError(f"kicad-mac-builder's wx.cmake names no options for wxWidgets {series}, which the app ships")
+    return cmake.replace("${WX_VERSION}", series).replace("${wxwidgets_VERSION_ARGS}", options.group(1))
+
+
+def pins(version: str, until: str, fetch: Fetch, wx: str) -> Pins:
+    """wx: the wxWidgets series the app ships (wx_series)."""
     branch = ".".join(version.split(".")[:2])
     commit = gitlab.head_at(BUILDER, branch, until, fetch) or gitlab.head_at(BUILDER, "master", until, fetch)
 
     def read(path: str) -> str:
         return gitlab.file_at(BUILDER, path, commit, fetch)
 
-    wx_cmake = read("kicad-mac-builder/wx.cmake")
+    wx_cmake = _wx_expanded(read("kicad-mac-builder/wx.cmake"), wx)
     wx = external_projects(wx_cmake)["wxwidgets"]
     ngspice_cmake = read("kicad-mac-builder/ngspice.cmake")
     ngspice = external_projects(ngspice_cmake)["ngspice"]
-    python = re.search(r"set\(\s*PYTHON_VERSION\s+(\S+)\s*\)", read("kicad-mac-builder/CMakeLists.txt")).group(1)
+    python = re.search(r"set\(\s*PYTHON_VERSION\s+(\S+)\s*\)", read("kicad-mac-builder/CMakeLists.txt"))
     https = GitSource(re.sub(r"^git://", "https://", ngspice.url), ngspice.ref)  # git:// is often firewalled
-    return Pins(commit, wx, https, python, wx_cmake, ngspice_cmake)
+    return Pins(commit, wx, https, python.group(1) if python else "", wx_cmake, ngspice_cmake)
 
 
 def _configure_command(cmake: str, project: str) -> list[str]:
@@ -89,7 +110,10 @@ def wx_build(cmake: str, minos: str, prefix: str) -> WxBuild:
     at = command.index("./configure")
     env = dict(expand(word).split("=", 1) for word in command[:at])
     make_args = re.search(r'STREQUAL\s+"Release"\s*\)\s*set\(\s*wxwidgets_MAKE_ARGS\s+"([^"]*)"', cmake).group(1)
-    return WxBuild(env, [expand(word) for word in command[at + 1:]], make_args.split())
+    configure = [expand(word) for word in command[at + 1:]]
+    if unknown := [word for word in configure if "${" in word]:
+        raise RuntimeError(f"kicad-mac-builder configures wxWidgets with variables this doesn't know: {unknown}")
+    return WxBuild(env, configure, make_args.split())
 
 
 def _ls_remote(url: str, ref: str) -> str:

@@ -4,7 +4,8 @@
  "origin": "https://github.com/IgrikXD/Easy-SDR/blob/d4c7fbef2343fdd067bec22806192f44cf650b4a/Coax%20power%20supply/Fixed%20voltage/SMD/EasyEDA/1-Schematic_Coax%20power%20supply%2C%20fixed%20voltage%20(SMD%2C%20ENCLOSURE).json",
  "licence": "MIT (Ihar Yatsevich)",
  "licence_file": "LICENSE",
- "checked": "every net checked by hand against the repo's EasyEDA PDF export (Schematics/Schematic_Coax power supply, fixed voltage (SMD, ENCLOSURE)_2020-09-29_10-58-02.pdf): USB-B through PTC and switch, LC filter, LP5907 3.3 V LDO, TCBT-14+ bias tee; +5V, +3.3V and POWER FILTER are joined by name through EasyEDA circle flags; 'NO' is EasyEDA's title block, which the file holds as a part",
+ "checked": "every net checked by hand against the repo's EasyEDA PDF export (Schematics/Schematic_Coax power supply, fixed voltage (SMD, ENCLOSURE)_2020-09-29_10-58-02.pdf): USB-B through PTC and switch, LC filter, LP5907 3.3 V LDO, TCBT-14+ bias tee; +5V, +3.3V and POWER FILTER are joined by name through EasyEDA circle flags; 'NO' is EasyEDA's title block, which the file holds as a part and KiCad's import leaves out from 11 on",
+ "title_block": "NO",
  "components": {
   "C1": "4.7u",
   "C2": "100n",
@@ -16,7 +17,6 @@
   "J2": "SMA RF OUT",
   "L1": "ACH32C-104-T001",
   "LED1": "GREEN",
-  "NO": "Coax power supply, fixed voltage (SMD, ENCLOSURE): Main module",
   "R1": "100R",
   "R2": "3k",
   "R3": "1M",

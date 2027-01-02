@@ -2,7 +2,7 @@
 for one architecture, to replace the official ones in a repackaged DMG. Everything else in the bundle
 stays the official build, so they are built against exactly what it ships: the Homebrew bottles its
 libraries came from (poured into a private prefix, see brew_prefix.py), kicad-mac-builder's wxWidgets
-built the way it builds it, and the DMG's own Python and ngspice. Then each built file gets the install
+built the way it builds it, and the DMG's own ngspice and (until KiCad 11, which has none) Python. Then each built file gets the install
 names and rpaths of the official file it replaces, and every symbol it imports from a bundled library
 must be exported by one."""
 
@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -233,17 +234,41 @@ def ngspice_headers(official: Official, cache: Path, fetch: Fetch, work: Path) -
     return top_dir(dest) / "src" / "include"
 
 
+def ngspice_library(contents: Path) -> Path:
+    """The app's ngspice: beside its models until KiCad 11, which has it among the other libraries."""
+    places = [contents / "PlugIns/sim/libngspice.0.dylib", contents / "Frameworks/libngspice.0.dylib"]
+    if not (found := next((p for p in places if p.exists()), None)):
+        raise RuntimeError(f"the app has no ngspice at any of {[str(p.relative_to(contents)) for p in places]}")
+    return found
+
+
+def python_args(contents: Path) -> list[str]:
+    """CMake's arguments for the app's own Python, which KiCad's scripting links and SWIG wraps KiCad for; for an app
+    without one (KiCad 11's), just an interpreter to build with."""
+    py = contents / "Frameworks" / "Python.framework"
+    if not py.exists():
+        return [f"-DPYTHON_EXECUTABLE={sys.executable}"]
+    swig = shutil.which("swig")
+    if not swig:
+        raise RuntimeError("swig not found: KiCad's CMake needs it (brew install swig)")
+    version = next(p.name for p in (py / "Versions").iterdir() if p.name[0].isdigit())
+    return [
+        "-DKICAD_SCRIPTING_WXPYTHON=ON",
+        f"-DPYTHON_EXECUTABLE={py}/Versions/{version}/bin/python{version}",
+        f"-DPYTHON_INCLUDE_DIR={py}/Versions/{version}/include/python{version}",
+        f"-DPYTHON_LIBRARY={py}/Versions/{version}/lib/libpython{version}.dylib",
+        f"-DPYTHON_SITE_PACKAGE_PATH={py}/Versions/{version}/lib/python{version}/site-packages",
+        f"-DPYTHON_FRAMEWORK={py}",
+        f"-DSWIG_EXECUTABLE={swig}",
+    ]
+
+
 def configure_args(src: Path, build: Path, arch: str, official: Official, opts: list[Path], wx_config: Path,
                    ngspice_include: Path) -> list[str]:
     """kicad-mac-builder's CMake arguments for KiCad (CMakeLists.txt, DECLARE_KMB_CMAKE_ARG), pointed at
     the prefix and the official app, and nothing outside them: no other Homebrew."""
     tc = _toolchain()
-    py = official.contents / "Frameworks" / "Python.framework"
-    version = next(p.name for p in (py / "Versions").iterdir() if p.name[0].isdigit())
     occ = next(o for o in opts if o.name == "opencascade")  # its headers are in include/opencascade
-    swig = shutil.which("swig")
-    if not swig:
-        raise RuntimeError("swig not found: KiCad's CMake needs it (brew install swig)")
     return [
         "cmake", "-S", str(src), "-B", str(build), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
         f"-DCMAKE_OSX_ARCHITECTURES={arch}", f"-DCMAKE_OSX_DEPLOYMENT_TARGET={official.minos}",
@@ -253,17 +278,12 @@ def configure_args(src: Path, build: Path, arch: str, official: Official, opts: 
         f"-DCMAKE_IGNORE_PREFIX_PATH={';'.join(p.rstrip('/') for p in HOST_PREFIXES)}",
         "-DCMAKE_FIND_FRAMEWORK=LAST",
         "-DDEFAULT_INSTALL_PATH=/Library/Application Support/kicad",
-        "-DKICAD_BUILD_I18N=OFF", "-DKICAD_BUILD_QA_TESTS=OFF", "-DKICAD_SCRIPTING_WXPYTHON=ON",
+        "-DKICAD_BUILD_I18N=OFF", "-DKICAD_BUILD_QA_TESTS=OFF",
         f"-DwxWidgets_CONFIG_EXECUTABLE={wx_config}",
-        f"-DPYTHON_EXECUTABLE={py}/Versions/{version}/bin/python{version}",
-        f"-DPYTHON_INCLUDE_DIR={py}/Versions/{version}/include/python{version}",
-        f"-DPYTHON_LIBRARY={py}/Versions/{version}/lib/libpython{version}.dylib",
-        f"-DPYTHON_SITE_PACKAGE_PATH={py}/Versions/{version}/lib/python{version}/site-packages",
-        f"-DPYTHON_FRAMEWORK={py}",
+        *python_args(official.contents),
         f"-DNGSPICE_INCLUDE_DIR={ngspice_include}",
-        f"-DNGSPICE_LIBRARY={official.contents}/PlugIns/sim/libngspice.0.dylib",
+        f"-DNGSPICE_LIBRARY={ngspice_library(official.contents)}",
         f"-DOCC_INCLUDE_DIR={occ}/include/opencascade", f"-DOCC_LIBRARY_DIR={occ}/lib",
-        f"-DSWIG_EXECUTABLE={swig}",
     ]
 
 

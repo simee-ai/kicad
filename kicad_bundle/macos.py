@@ -96,7 +96,7 @@ def package(version: str, out_dir: Path, cache: Path, work: Path, run_smoke: boo
         copy_tree(app, full, exclude=tuple(f"Contents/{d}" for d in DROP))
     contents = full / "Contents"
     until, macos = found.published_at, retarget.MIN_MACOS
-    pins = macbuilder.pins(version, until, fetch_url)
+    pins = macbuilder.pins(version, until, fetch_url, macbuilder.wx_series(contents))
     rebuilt = retarget.retarget(contents, [contents / r for r in ROOTS], ARCHES, macos, until, cache, fetch_url, {
         "ngspice": lambda arch: macos_build.build_ngspice(pins, arch, macos, until, cache, fetch_url,
                                                           work / f"ngspice-{arch}")})

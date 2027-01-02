@@ -52,7 +52,7 @@ def builders(tmp_path, monkeypatch):
     monkeypatch.setattr(homebrew, "match", match)
     monkeypatch.setattr(homebrew, "sources", lambda bottle, cache, fetch: [
         ("glib-2.88.3.tar.xz", glib_src), ("glib.rb", tmp_path / "info/formula.rb")])
-    monkeypatch.setattr(macbuilder, "pins", lambda version, until, fetch: Pins(
+    monkeypatch.setattr(macbuilder, "pins", lambda version, until, fetch, wx: Pins(
         "b0b0b0b0b0b0", GitSource("https://gitlab.com/kicad/code/wxWidgets.git", "kicad/macos-wx-3.2"),
         GitSource("https://git.code.sf.net/p/ngspice/ngspice", "ngspice-45.2"), "3.9.13"))
     monkeypatch.setattr(macbuilder, "commit", lambda source, until, fetch: {

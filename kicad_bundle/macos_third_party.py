@@ -140,7 +140,7 @@ def collect(contents: Path, files: Iterable[Path], version: str, until: str, cac
                       if bottle.built_for else f"Homebrew {ref}")
             rows[arch] += [(str(f.relative_to(contents)), f"{name} {bottle.version}", origin) for f in libs]
     if built:
-        pins = macbuilder.pins(version, until, fetch)
+        pins = macbuilder.pins(version, until, fetch, macbuilder.wx_series(contents))
         for name, libs in sorted(built.items()):
             component, origin = _built(name, libs, pins, until, cache / MACOS_SOURCES, fetch, name in rebuilt)
             components[(name, component.version)] = component
