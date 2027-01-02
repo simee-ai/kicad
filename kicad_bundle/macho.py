@@ -78,7 +78,7 @@ class Slice:
     stated: frozenset[str] = frozenset()  # versions its text states: "libjpeg-turbo version 3.2.0 (build 20260630)"
 
 
-STATED = re.compile(rb"\bversion (\d+(?:\.\d+)+)(?![\w.])", re.I)
+STATED = re.compile(rb"\bversion (\d+(?:\.\d+)+)(?![\w.-])", re.I)  # not a prerelease's: "2.0-beta"
 KEG = re.compile(rb"/Cellar/([\w@+.-]+)/(\d[\w+.-]*)/")
 ARCHS = {0x0100000C: "arm64", 0x01000007: "x86_64"}
 LC_UUID, LC_BUILD_VERSION, LC_VERSION_MIN_MACOSX, LC_ID_DYLIB = 0x1B, 0x32, 0x24, 0x0D
