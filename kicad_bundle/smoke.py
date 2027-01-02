@@ -85,9 +85,10 @@ def netlist_components(text: str) -> dict[str, str]:
 
 def footprint_names(text: str) -> list[str]:
     """The footprints of a .kicad_mod in the format KiCad has written since 6: one (footprint ...), which KiCad 11
-    puts in a (kicad_footprint_lib ...). None in KiCad 5's, (module ...)."""
+    puts in a (kicad_footprint_lib ...). None in KiCad 5's, (module ...), or in any other kind of file."""
     top = parse_sexpr(text)
-    return [f[1] for f in ([top] if top[0] == "footprint" else _children(top, "footprint"))]
+    found = {"footprint": [top], "kicad_footprint_lib": _children(top, "footprint")}.get(top[0], [])
+    return [f[1] for f in found]
 
 
 def kicad_env(home: Path) -> dict[str, str]:
@@ -180,7 +181,8 @@ def _check_pcbnew(cli: list[str], tmp: Path, models: bool = True) -> None:
     BOARD's gerbers have its nets' pads and its outline, its drill file its holes, its STEP and VRML files a
     header, and it draws (check_drawings), with those files as 3D models too (check_models) if models."""
     up = run(cli, ["fp", "upgrade", "-o", str(tmp / "upgraded.pretty"), str(FOOTPRINTS)], tmp / "upgraded.pretty")
-    upgraded = sorted(name for p in up.glob("*.kicad_mod") for name in footprint_names(p.read_text(encoding="utf-8")))
+    upgraded = sorted(p.stem for p in up.glob("*.kicad_mod")
+                      if footprint_names(p.read_text(encoding="utf-8")) == [p.stem])
     if upgraded != EXPECTED_FOOTPRINTS:
         raise RuntimeError(f"fp upgrade wrote footprints {upgraded} in the current format, wanted {EXPECTED_FOOTPRINTS}")
 

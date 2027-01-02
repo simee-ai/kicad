@@ -75,10 +75,11 @@ class Slice:
     version: str | None = None
     dylibs: frozenset[str] = frozenset()
     name: str | None = None  # its install name (LC_ID_DYLIB's), which what links it asks for
-    stated: frozenset[str] = frozenset()  # versions its text states: "libjpeg-turbo version 3.2.0 (build 20260630)"
+    # (name, version) its text states, a string of its own: "libjpeg-turbo version 3.2.0 (build 20260630)"
+    stated: frozenset[tuple[str, str]] = frozenset()
 
 
-STATED = re.compile(rb"\bversion (\d+(?:\.\d+)+)(?![\w.-])", re.I)  # not a prerelease's: "2.0-beta"
+STATED = re.compile(rb"\0([\w+.-]+) version (\d+(?:\.\d+)+)(?![\w.-])")  # not a prerelease's: "2.0-beta"
 KEG = re.compile(rb"/Cellar/([\w@+.-]+)/(\d[\w+.-]*)/")
 ARCHS = {0x0100000C: "arm64", 0x01000007: "x86_64"}
 LC_UUID, LC_BUILD_VERSION, LC_VERSION_MIN_MACOSX, LC_ID_DYLIB = 0x1B, 0x32, 0x24, 0x0D
@@ -111,7 +112,7 @@ def _slice(data: bytes, offset: int, length: int) -> tuple[str, Slice] | None:
             minos = (version >> 16, (version >> 8) & 0xFF)
         at += size
     kegs = frozenset((f.decode(), v.decode()) for f, v in KEG.findall(data, offset, offset + length))
-    stated = frozenset(v.decode() for v in STATED.findall(data, offset, offset + length))
+    stated = frozenset((n.decode(), v.decode()) for n, v in STATED.findall(data, offset, offset + length))
     return ARCHS[cpu], Slice(found, minos, kegs, own, frozenset(dylibs), name, stated)
 
 

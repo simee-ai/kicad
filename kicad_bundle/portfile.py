@@ -143,20 +143,19 @@ _DOWNLOADED = re.compile(f"{UNKNOWN}download:(\\d+){UNKNOWN}")  # the path of a 
 FORGES = ("vcpkg_from_github", "vcpkg_from_gitlab", "vcpkg_from_sourceforge")
 
 
-def _skips(lower: str, args: list[tuple[str, bool]], branches: list[bool | None]) -> bool:
-    """Whether a command is in a branch only a --head build runs. branches: for each if() it is in, whether
-    the current branch is such a one, or None for an if() on anything else."""
-    words = [a for a, _ in args]
-    if lower == "if":
-        branches.append({("VCPKG_USE_HEAD_VERSION",): True,
-                         ("NOT", "VCPKG_USE_HEAD_VERSION"): False}.get(tuple(words)))
-    elif lower == "else" and branches and branches[-1] is not None:
-        branches[-1] = not branches[-1]
-    elif lower == "elseif" and branches and branches[-1] is not None:
-        branches[-1] = None if branches[-1] else True  # without --head: any of what follows, or none of it
+_HEAD_ONLY, _NEVER_HEAD = ("VCPKG_USE_HEAD_VERSION",), ("NOT", "VCPKG_USE_HEAD_VERSION")
+
+
+def _skips(lower: str, args: list[tuple[str, bool]], branches: list[tuple[bool, bool]]) -> bool:
+    """Whether a command is in a branch only a --head build runs. branches: for each if() it is in, whether the
+    current branch is such a one, and whether the ones after it are (a branch every other build takes is behind)."""
+    if lower in ("if", "elseif", "else"):
+        rest = branches.pop()[1] if lower != "if" and branches else False
+        words = tuple(a for a, _ in args) if lower != "else" else ()
+        branches.append((rest or words == _HEAD_ONLY, rest or words == _NEVER_HEAD))
     elif lower == "endif" and branches:
         branches.pop()
-    return any(branches)
+    return any(skip for skip, _ in branches)
 
 
 def downloads(portfile: str, version: str, read: Callable[[Download], bytes] | None = None) -> list[Download]:

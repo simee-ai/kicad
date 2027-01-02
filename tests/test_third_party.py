@@ -36,6 +36,13 @@ def test_licences_refuses_a_source_without_any(tmp_path):
         third_party.licences(targz(tmp_path / "x.tar.gz", {"x-1/README": b""}))
 
 
+def test_licences_of_a_further_download_are_those_it_has(tmp_path):
+    (tmp_path / "fix.patch").write_bytes(b"--- a/LICENSE\n")
+    assert third_party.licences(tmp_path / "fix.patch", required=False) == {}
+    assert third_party.licences(targz(tmp_path / "x.tar.gz", {"x-1/README": b""}), required=False) == {}
+    assert third_party.licences(targz(tmp_path / "y.tar.gz", {"y-1/LICENSE": b"y"}), required=False) == {"LICENSE": b"y"}
+
+
 def test_sources_archive_holds_one_folder_per_component(tmp_path):
     (tmp_path / "a.tar.xz").write_bytes(b"src")
     (tmp_path / "p.diff").write_bytes(b"patch")

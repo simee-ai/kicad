@@ -296,7 +296,8 @@ def _by_links(name: str, tag: str, libs: dict[str, Slice], until: str, cache: Pa
     revisions of one version share its source but may link different libraries (libgit2 1.9.7:
     Security.framework, then openssl@3, then openssl@4), so the walk goes on to the first bottle of an
     older version that doesn't match. Every version of jpeg-turbo matches (its library's own version never
-    changes), so of several it is the one whose version the libraries' text states; more than one left is refused."""
+    changes), so of several it is the one whose version the libraries' text states as the formula's (one of
+    another library's says nothing of it); more than one left is refused."""
     want = {file: _linked(s) for file, s in libs.items()}
 
     def accept(info: Path) -> bool:
@@ -311,7 +312,8 @@ def _by_links(name: str, tag: str, libs: dict[str, Slice], until: str, cache: Pa
 
     found, standins = _walk(name, until, cache, fetch, lambda rb, shas: tags(rb, shas)[:1], accept, enough)
     if len({b.version for b in found}) > 1:
-        stated = frozenset().union(*(s.stated for s in libs.values()))
+        own = {name.split("@")[0], f"lib{name.split('@')[0]}"}
+        stated = {v for s in libs.values() for n, v in s.stated if n.lower() in own}
         found = [b for b in found if base(b.version) in stated] or found
     kegs = sorted({b.version for b in found})
     if len(kegs) == 1:

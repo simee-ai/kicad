@@ -136,6 +136,20 @@ def test_a_download_named_by_another_fails_when_that_cannot_be_read():
         downloads(PCRE2, "10.49")
 
 
+@pytest.mark.parametrize("conditions, ref", [
+    (["NOT VCPKG_USE_HEAD_VERSION", "WIN32", None], "ref0"),  # the rest run only with --head, the else() too
+    (["VCPKG_USE_HEAD_VERSION", "WIN32", None], "ref2"),  # all but the first may run: as listed, the last set stands
+    (["WIN32", "VCPKG_USE_HEAD_VERSION"], "ref0"),
+    (["WIN32", "NOT VCPKG_USE_HEAD_VERSION", None], "ref1"),
+])
+def test_an_elseif_keeps_what_the_branches_before_it_say_of_a_head_build(conditions, ref):
+    branches = [f"{'else()' if c is None else f'elseif({c})' if i else f'if({c})'}\nset(REF ref{i})"
+                for i, c in enumerate(conditions)]
+    portfile = "\n".join([*branches, "endif()", "vcpkg_from_github(OUT_SOURCE_PATH SOURCE_PATH REPO a/b REF ${REF} "
+                          f"SHA512 {SHA})"])
+    assert downloads(portfile, "1")[0].urls == (f"https://github.com/a/b/archive/{ref}.tar.gz",)
+
+
 def test_what_only_a_head_build_does_is_left_out_whichever_way_it_is_asked():
     portfile = f'''if(NOT VCPKG_USE_HEAD_VERSION)
     set(REF v1)

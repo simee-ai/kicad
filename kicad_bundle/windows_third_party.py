@@ -19,6 +19,7 @@ from kicad_bundle.vcpkg import GitRepo, Port, Registry
 KICAD = re.compile(r"kicad-cli\.exe|_\w+\.dll|ki\w*\.dll|s3d_plugin_\w+\.dll", re.I)
 # The Visual C++ runtime, Distributable Code of Visual Studio 2022.
 MSVC = re.compile(r"(vcruntime140(_\d)?|msvcp140(_\w+)?|concrt140|vccorlib140)\.dll", re.I)
+ARCHIVE = re.compile(r"(\.tar)?\.\w+$")  # a source archive's ending
 MSVC_TERMS = "https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution#visual-c-runtime-files"
 
 NOTICE = """kicad-cli {version} for Windows x86_64, repackaged from the official KiCad {version} installer.{simee}
@@ -28,7 +29,8 @@ kicad-{version}-source.tar.gz, attached to the same GitHub release.
 
 KiCad builds every other library with vcpkg, from the ports and versions its source pins
 (vcpkg.json and vcpkg-configuration.json at the release tag). Each comes unmodified from the vcpkg
-port listed below, and each port's licence files are in share/doc/<port>/. The complete
+port listed below, and each port's licence files are in share/doc/<port>/ (those of a further source it
+downloads in a folder named after that source). The complete
 corresponding source of each port, that is the upstream archives its portfile downloads and the port
 itself (portfile and patches, in port/), is in
 {sources}, attached to the same release.
@@ -145,7 +147,10 @@ def collect(root: Path, files: Iterable[Path], version: str, year: str, cache: P
         component = Component(name, f"{port.version}#{port.port_version}", f"{name}-{port.version}_{port.port_version}",
                               main[1], (*archives, *port_files))
         third.components.append(component)
-        third.licences[name] = third_party.licences(component.licence_source)
+        # what else it downloads may be compiled in too (pcre2's sljit), under a licence of its own
+        third.licences[name] = third_party.licences(component.licence_source) | {
+            f"{ARCHIVE.sub('', filename)}/{rel}": data for filename, path in archives if path != main[1]
+            for rel, data in third_party.licences(path, required=False).items()}
         third.rows += [(dll.relative_to(root).as_posix(), f"{name} {component.version}", _origin(port)) for dll in dlls]
     if problems:
         raise RuntimeError("KiCad's DLLs don't match the vcpkg ports its source pins:\n  " + "\n  ".join(problems))

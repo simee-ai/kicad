@@ -46,9 +46,12 @@ def _read(archive: Path, wanted: Callable[[str], bool]) -> dict[str, bytes]:
         return {rel: tar.extractfile(m).read() for rel, m in chosen}  # in archive order: no seeking back
 
 
-def licences(archive: Path) -> dict[str, bytes]:
+def licences(archive: Path, required: bool = True) -> dict[str, bytes]:
     """Licence files of a source archive (one top folder): those at most one folder deep in it, or in
-    a submodule its .gitmodules names, plus anything in a top-level LICENSES/."""
+    a submodule its .gitmodules names, plus anything in a top-level LICENSES/. Not required: none is fine, as
+    is a file that is no archive (a patch)."""
+    if not required and not (zipfile.is_zipfile(archive) or tarfile.is_tarfile(archive)):
+        return {}
     gitmodules = _read(archive, lambda rel: rel == ".gitmodules").get(".gitmodules", b"")
     roots = ["", *(f"{p}/" for p in re.findall(r"^\s*path\s*=\s*(\S+)", gitmodules.decode(), re.M))]
 
@@ -60,10 +63,9 @@ def licences(archive: Path) -> dict[str, bytes]:
         return False
 
     found = _read(archive, wanted)
-    if not found:
+    if not found and required:
         raise RuntimeError(f"{archive.name}: no licence file found")
     return found
-
 
 
 def folder_licences(archive: Path, folders: Iterable[str]) -> dict[str, dict[str, bytes]]:

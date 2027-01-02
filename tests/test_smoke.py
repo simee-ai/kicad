@@ -233,6 +233,17 @@ def test_check_fails_when_fp_upgrade_leaves_the_old_format(tmp_path):
         smoke.check(_fake_cli(tmp_path, fp_upgrade=[("R_Axial_P5.08mm.kicad_mod", old)]))
 
 
+def test_check_fails_when_fp_upgrade_writes_a_footprint_in_another_kind_of_file(tmp_path):
+    board = '(kicad_pcb (footprint "R_Axial_P5.08mm"))'
+    with pytest.raises(RuntimeError, match="fp upgrade"):
+        smoke.check(_fake_cli(tmp_path, fp_upgrade=[("R_Axial_P5.08mm.kicad_mod", board)]))
+
+
+def test_check_fails_when_fp_upgrade_writes_a_footprint_under_another_name(tmp_path):
+    with pytest.raises(RuntimeError, match="fp upgrade"):
+        smoke.check(_fake_cli(tmp_path, fp_upgrade=[("wrong.kicad_mod", FOOTPRINT)]))
+
+
 def test_check_takes_kicad_11s_footprint_library_files(tmp_path):
     eleven = ('(kicad_footprint_lib\n\t(version 20261031)\n\t(generator "kicad_footprint_editor")\n'
               '\t(footprint "R_Axial_P5.08mm"\n\t\t(layer "F.Cu")\n\t)\n)\n')

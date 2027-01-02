@@ -283,7 +283,9 @@ def test_a_keg_built_from_source_that_names_no_keg_and_matches_two_revisions_fai
         homebrew.match("glib", "x86_64", _libgit2_like(OPENSSL4), "2026-08-29T15:43:28Z", tmp_path, web)
 
 
-@pytest.mark.parametrize("stated, keg", [({"2.88.2", "1.0"}, "2.88.2"), ({"2.88.1"}, "2.88.1"), ({"1.0"}, None), ((), None)])
+@pytest.mark.parametrize("stated, keg", [
+    ({("libglib", "2.88.2"), ("glib", "1.0")}, "2.88.2"), ({("GLib", "2.88.1")}, "2.88.1"), ({("glib", "1.0")}, None),
+    ({("zlib", "2.88.2")}, None), ((), None)])
 def test_a_keg_built_from_source_that_matches_several_versions_is_the_one_its_text_states(tmp_path, stated, keg):
     # 11.0.0-rc1's Intel libjpeg.8.3.2.dylib: every jpeg-turbo from 3.0.0 to 3.2.1 has its own version and links
     web = _revisions()

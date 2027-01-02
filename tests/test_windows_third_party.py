@@ -87,7 +87,10 @@ file(READ "${{link}}" contents)
 string(JSON ref GET "${{contents}}" sha)
 vcpkg_from_github(OUT_SOURCE_PATH SLJIT REPO zherczeg/sljit REF "${{ref}}" SHA512 {hashlib.sha512(sljit).hexdigest()})
 '''.encode()
-    zlib = _collect(kicad).components[1]
+    third = _collect(kicad)
+    zlib = third.components[1]
+    # the submodule is compiled into the same DLL, under its own licence
+    assert third.licences["zlib"] == {"LICENSE": b"zlib", "zherczeg-sljit-de0259c7/LICENSE": b"BSD"}
     assert [name for name, _ in zlib.sources] == ["madler-zlib-v1.3.1.tar.gz", "link.json",
                                                   "zherczeg-sljit-de0259c7.tar.gz", "port/portfile.cmake"]
     assert dict(zlib.sources)["zherczeg-sljit-de0259c7.tar.gz"].read_bytes() == sljit

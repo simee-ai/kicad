@@ -146,6 +146,7 @@ def test_join_makes_a_universal_image_of_each_architectures(tmp_path):
 
 
 def test_slices_hold_the_versions_their_text_states():
-    text = b"\0libjpeg-turbo version 3.1.4.1 (build 20260630)\0JFIF APP0 marker: version %d.%02d\0Version 2.0-beta\0"
+    text = b"\0libjpeg-turbo version 3.1.4.1 (build 20260630)\0JFIF APP0 marker: version %d.%02d\0Version 2.0-beta\0" \
+           b"libx version 2.0-beta\0requires dependency version 2.88.2\0"  # a prerelease, another library's
     image = tiny_macho.thin("x86_64", "7ad804a6-c91b-3a8f-81db-2e0726d3d42e") + text
-    assert slices(image)["x86_64"].stated == frozenset({"3.1.4.1"})
+    assert slices(image)["x86_64"].stated == frozenset({("libjpeg-turbo", "3.1.4.1")})
